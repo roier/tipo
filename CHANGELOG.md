@@ -4,6 +4,23 @@ All notable changes to **Tipo** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-02
+
+### Added
+- **Expanded Multi-OS Fallback Profiles & Cascades**:
+  - Added verified OpenType metric profiles for **`SF Pro`**, **`Segoe UI`**, **`Liberation Sans`**, and **`Noto Sans`** in `src/fallbacks.ts` (bringing built-in system fallbacks to 11), with aliases including `system-ui`, `-apple-system`, `apple-system`, `San Francisco`, `segoe-ui`, `liberation-sans`, and `noto-sans`.
+  - Added `resolveFallbackProfiles()` and multi-fallback cascade support across `generateFallbackCss()`, `generateBatchFallbackCss()`, `tipo/vite`, and CLI `--fallback` (e.g. `--fallback 'Arial,"Helvetica Neue"'` or `fallback: ['SF Pro', 'Segoe UI', 'Arial']`), emitting dedicated per-OS adjusted `@font-face` blocks and ordered `font-family` stacks.
+- **Batch Directory & Glob Font-Family Grouping Mode**:
+  - Added pure, browser/Node-compatible `generateBatchFallbackCss()` in `src/css.ts` (exported from `src/index.ts`) that automatically normalizes family names (stripping GDI legacy weight suffixes), infers weights and italic styles from `OS/2` + `name` tables, selects the highest-coverage regular variant for fallback override math, and emits one unified stylesheet plus deduplicated `<link rel="preload">` manifest.
+  - Extended `bin/tipo.mjs` with `-d, --dir <directory>`, multi-file/glob inputs (`tipo ./public/fonts/*.woff2`), `--public-base <url>`, and `--preload-out <file>`.
+- **Fallback Visual Audit Report (`audit`)**:
+  - Added `audit: FallbackVisualAudit` to `FallbackCalculationResult` and `--json` output with `xHeightRatio`, `capHeightRatio`, `ascentDeltaPercent`, `descentDeltaPercent`, `weightedAdvanceDeltaPercent`, `rating: 'excellent' | 'good' | 'warn'`, and actionable `warnings: string[]` when a chosen fallback deviates excessively (category mismatch, extreme `size-adjust`, optical x-height/cap-height skew, or large vertical baseline delta).
+- **Minified Browser CDN Bundle (`dist/tipo.min.js`) & Bundle Size Table**:
+  - Updated `scripts/build.mjs` to emit `dist/tipo.min.js` (minified ESM + `globalThis.Tipo`, zero Node.js built-ins) and print a formatted Raw / Gzip (L9) / Brotli (Q11) byte table for `dist/index.mjs`, `dist/tipo.min.js`, and `dist/vite.mjs`.
+  - Exposed `"./cdn"` subpath export pointing to `./dist/tipo.min.js` in `package.json` and available via jsDelivr (`https://cdn.jsdelivr.net/gh/roier/tipo@1.2.0/dist/tipo.min.js`).
+- **Interactive CLS Swap Benchmark (`examples/cls-benchmark.html`)**:
+  - Added a standalone, zero-dependency HTML harness comparing raw system fallback vs. Tipo overrides side by side with live `PerformanceObserver` (`layout-shift`) telemetry and pixel-shift measurements.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added

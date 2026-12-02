@@ -1,9 +1,18 @@
+import { recommendFallback, resolveFallbackProfiles } from './fallbacks.js';
 import { calculateFallbackMetrics } from './metrics.js';
 import {
+  BatchFontEntry,
+  BatchFontFamilyGroup,
+  BatchFontVariantOutput,
   FallbackCalculationResult,
+  FallbackInput,
   FontFormat,
+  FontStyle,
+  GenerateBatchCssOptions,
   GenerateCssOptions,
+  GeneratedBatchFallbackOutput,
   GeneratedFallbackOutput,
+  GenericFontFamily,
   OutputFormat,
   ParsedFontMetrics,
   TipoError,
@@ -12,6 +21,9 @@ import {
 export const OUTPUT_FORMATS: readonly OutputFormat[] = ['css', 'tailwind', 'panda'];
 
 const FONT_FORMATS = new Set<string>(['ttf', 'otf', 'woff', 'woff2']);
+
+const TRAILING_STYLE_WEIGHT_RE =
+  /(?:\s+|-)(?:extra\s*light|ultra\s*light|semi\s*bold|demi\s*bold|extra\s*bold|ultra\s*bold|thin|hairline|light|regular|normal|book|medium|bold|black|heavy|italic|oblique)+$/i;
 
 function isCalculationResult(
   input: ParsedFontMetrics | FallbackCalculationResult,
@@ -117,22 +129,185 @@ function resolveDefaultFontWeight(font: ParsedFontMetrics): number | string {
   return font.weight;
 }
 
+function normalizeGroupingFamily(font: ParsedFontMetrics): string {
+  const raw = (font.tables.name.typographicFamily ?? font.family).trim();
+  if (!raw) return 'Custom Font';
+  let cleaned = raw;
+  // Strip repeated GDI legacy weight/style suffixes (e.g. "Inknut Antiqua SemiBold" -> "Inknut Antiqua")
+  for (let i = 0; i < 3; i += 1) {
+    const next = cleaned.replace(TRAILING_STYLE_WEIGHT_RE, '').trim();
+    if (!next || next === cleaned) break;
+    cleaned = next;
+  }
+  return cleaned || raw;
+}
+
+function resolveCalculationsForFont(
+  font: ParsedFontMetrics,
+  fallbackInput: FallbackInput | undefined,
+): FallbackCalculationResult[] {
+  if (fallbackInput === undefined) {
+    return [calculateFallbackMetrics(font, recommendFallback(font))];
+  }
+  const profiles = resolveFallbackProfiles(fallbackInput);
+  return profiles.map((profile) => calculateFallbackMetrics(font, profile));
+}
+
+function buildFallbackFaceName(
+  baseFallbackName: string,
+  profileName: string,
+  totalFallbacks: number,
+): string {
+  return totalFallbacks === 1 ? baseFallbackName : `${baseFallbackName} (${profileName})`;
+}
+
+function renderPrimaryFontFace(params: {
+  fontFamily: string;
+  src: string;
+  cssFormat: string;
+  fontWeight: number | string;
+  fontStyle: FontStyle;
+  fontDisplay: string;
+  unicodeRange?: string;
+}): string {
+  const lines = [
+    '@font-face {',
+    `  font-family: '${escapeCssString(params.fontFamily)}';`,
+    `  src: url('${escapeCssString(params.src)}') format('${params.cssFormat}');`,
+    `  font-weight: ${params.fontWeight};`,
+    `  font-style: ${params.fontStyle};`,
+    `  font-display: ${params.fontDisplay};`,
+  ];
+  if (params.unicodeRange && params.unicodeRange.trim().length > 0) {
+    lines.push(`  unicode-range: ${params.unicodeRange.trim()};`);
+  }
+  lines.push('}');
+  return lines.join('\n');
+}
+
+function renderFallbackFontFaces(
+  calculations: readonly FallbackCalculationResult[],
+  baseFallbackName: string,
+): { fallbackFamilyNames: string[]; fallbackFontFaceCss: string } {
+  const fallbackFamilyNames: string[] = [];
+  const faces: string[] = [];
+
+  for (const calc of calculations) {
+    const faceName = buildFallbackFaceName(
+      baseFallbackName,
+      calc.fallback.name,
+      calculations.length,
+    );
+    fallbackFamilyNames.push(faceName);
+    const localSrc = calc.fallback.localNames
+      .map((n) => `local('${escapeCssString(n)}')`)
+      .join(', ');
+
+    faces.push(
+      [
+        '@font-face {',
+        `  font-family: '${escapeCssString(faceName)}';`,
+        `  src: ${localSrc};`,
+        `  size-adjust: ${calc.overrides.sizeAdjustPercent};`,
+        `  ascent-override: ${calc.overrides.ascentOverridePercent};`,
+        `  descent-override: ${calc.overrides.descentOverridePercent};`,
+        `  line-gap-override: ${calc.overrides.lineGapOverridePercent};`,
+        '}',
+      ].join('\n'),
+    );
+  }
+
+  return {
+    fallbackFamilyNames,
+    fallbackFontFaceCss: faces.join('\n\n'),
+  };
+}
+
+function buildFontFamilyStack(
+  fontFamily: string,
+  fallbackFamilyNames: readonly string[],
+  genericFamily: GenericFontFamily,
+): string {
+  return [
+    `'${escapeCssString(fontFamily)}'`,
+    ...fallbackFamilyNames.map((name) => `'${escapeCssString(name)}'`),
+    genericFamily,
+  ].join(', ');
+}
+
+function buildPreloadHtml(
+  src: string,
+  effectiveFormat: FontFormat,
+  crossOrigin: 'anonymous' | 'use-credentials' | false,
+): string {
+  const crossOriginAttr = crossOrigin ? ` crossorigin="${escapeHtmlAttr(crossOrigin)}"` : '';
+  return `<link rel="preload" href="${escapeHtmlAttr(src)}" as="font" type="${toMimeType(effectiveFormat)}"${crossOriginAttr}>`;
+}
+
+function renderUnifiedThemeBlock(
+  outputFormat: OutputFormat,
+  items: ReadonlyArray<{
+    slug: string;
+    fontFamily: string;
+    fallbackFamilyNames: readonly string[];
+    genericFamily: GenericFontFamily;
+    fontFamilyStack: string;
+  }>,
+): { cssBlock: string; themeSnippet?: string } {
+  if (outputFormat === 'tailwind') {
+    const lines = items.map((item) => {
+      const tailwindStack = [
+        `"${escapeDoubleQuoted(item.fontFamily)}"`,
+        ...item.fallbackFamilyNames.map((name) => `"${escapeDoubleQuoted(name)}"`),
+        item.genericFamily,
+      ].join(', ');
+      return `  --font-${item.slug}: ${tailwindStack};`;
+    });
+    const themeSnippet = ['@theme {', ...lines, '}'].join('\n');
+    return { cssBlock: themeSnippet, themeSnippet };
+  }
+
+  if (outputFormat === 'panda') {
+    const entries = items.map((item) => {
+      const pandaKey = formatPandaKey(item.slug);
+      const pandaValues = [
+        `'"${escapeDoubleQuoted(item.fontFamily)}"'`,
+        ...item.fallbackFamilyNames.map((name) => `'"${escapeDoubleQuoted(name)}"'`),
+        `'${item.genericFamily}'`,
+      ].join(', ');
+      return [`    ${pandaKey}: {`, `      value: [${pandaValues}],`, '    },'].join('\n');
+    });
+    const themeSnippet = ['tokens: {', '  fonts: {', ...entries, '  },', '}'].join('\n');
+    return { cssBlock: themeSnippet, themeSnippet };
+  }
+
+  const rootLines = items.map((item) => `  --font-${item.slug}: ${item.fontFamilyStack};`);
+  return {
+    cssBlock: [':root {', ...rootLines, '}'].join('\n'),
+  };
+}
+
 /**
- * Generates production-ready, zero-CLS @font-face CSS (primary + adjusted fallback),
+ * Generates production-ready, zero-CLS @font-face CSS (primary + adjusted single or multi-OS fallback),
  * font-family stack, theme/token snippets ('css', 'tailwind', 'panda'), and <link rel="preload">.
  */
 export function generateFallbackCss(
   fontOrResult: ParsedFontMetrics | FallbackCalculationResult,
   options: GenerateCssOptions = {},
 ): GeneratedFallbackOutput {
-  const calculation = isCalculationResult(fontOrResult)
-    ? fontOrResult
-    : calculateFallbackMetrics(fontOrResult, options.fallback);
+  const fallbackCalculations: FallbackCalculationResult[] = isCalculationResult(fontOrResult)
+    ? [fontOrResult]
+    : resolveCalculationsForFont(fontOrResult, options.fallback);
 
-  const { font, fallback, overrides, cls, charset } = calculation;
+  const calculation = fallbackCalculations[0];
+  if (!calculation) {
+    throw new TipoError('UNKNOWN_FALLBACK', 'Unable to resolve any fallback profile.');
+  }
+
+  const { font, fallback, cls, charset } = calculation;
 
   const fontFamily = options.fontFamily?.trim() || font.family;
-  const fallbackFamilyName = options.fallbackFamilyName?.trim() || `${fontFamily} Fallback`;
+  const baseFallbackName = options.fallbackFamilyName?.trim() || `${fontFamily} Fallback`;
   const { outputFormat, binaryFormat: effectiveFormat } = resolveFormats(options, font.format);
   const slug = toSlug(fontFamily);
   const src = options.src?.trim() || `/fonts/${slug}.${effectiveFormat}`;
@@ -144,34 +319,24 @@ export function generateFallbackCss(
   const crossOrigin = options.crossOrigin === undefined ? 'anonymous' : options.crossOrigin;
 
   const cssFormat = toCssFontFormat(effectiveFormat);
-  const localSrc = fallback.localNames.map((n) => `local('${escapeCssString(n)}')`).join(', ');
 
-  const primaryFontFaceCss = [
-    '@font-face {',
-    `  font-family: '${escapeCssString(fontFamily)}';`,
-    `  src: url('${escapeCssString(src)}') format('${cssFormat}');`,
-    `  font-weight: ${fontWeight};`,
-    `  font-style: ${fontStyle};`,
-    `  font-display: ${fontDisplay};`,
-    '}',
-  ].join('\n');
+  const primaryFontFaceCss = renderPrimaryFontFace({
+    fontFamily,
+    src,
+    cssFormat,
+    fontWeight,
+    fontStyle,
+    fontDisplay,
+    unicodeRange: options.unicodeRange,
+  });
 
-  const fallbackFontFaceCss = [
-    '@font-face {',
-    `  font-family: '${escapeCssString(fallbackFamilyName)}';`,
-    `  src: ${localSrc};`,
-    `  size-adjust: ${overrides.sizeAdjustPercent};`,
-    `  ascent-override: ${overrides.ascentOverridePercent};`,
-    `  descent-override: ${overrides.descentOverridePercent};`,
-    `  line-gap-override: ${overrides.lineGapOverridePercent};`,
-    '}',
-  ].join('\n');
+  const { fallbackFamilyNames, fallbackFontFaceCss } = renderFallbackFontFaces(
+    fallbackCalculations,
+    baseFallbackName,
+  );
 
-  const fontFamilyStack = `'${escapeCssString(fontFamily)}', '${escapeCssString(fallbackFamilyName)}', ${genericFamily}`;
-  const cssVarName = `--font-${slug}`;
-
-  const crossOriginAttr = crossOrigin ? ` crossorigin="${escapeHtmlAttr(crossOrigin)}"` : '';
-  const preloadHtml = `<link rel="preload" href="${escapeHtmlAttr(src)}" as="font" type="${toMimeType(effectiveFormat)}"${crossOriginAttr}>`;
+  const fontFamilyStack = buildFontFamilyStack(fontFamily, fallbackFamilyNames, genericFamily);
+  const preloadHtml = buildPreloadHtml(src, effectiveFormat, crossOrigin);
 
   const blocks: string[] = [];
 
@@ -180,53 +345,282 @@ export function generateFallbackCss(
       font.variable?.isVariable && font.variable.axes.length > 0
         ? ` | Variable axes: ${font.variable.axes.map((a) => `${a.tag}(${a.minValue}..${a.maxValue})`).join(', ')}`
         : '';
+    const fallbackLabel = fallbackCalculations.map((c) => c.fallback.name).join(' -> ');
     blocks.push(
-      `/* Generated by Tipo — Zero-CLS Font Fallback (${fontFamily} -> ${fallback.name}) */`,
+      `/* Generated by Tipo — Zero-CLS Font Fallback (${fontFamily} -> ${fallbackLabel}) */`,
       `/* Metrics: UPM ${font.unitsPerEm}, ascent ${font.ascent}, descent ${font.descent}, lineGap ${font.lineGap} (${font.verticalMetricsSource}, charset ${charset})${variableNote} | Est. CLS reduction: ~${cls.estimatedClsReductionPercent}% */`,
     );
   }
 
   blocks.push(primaryFontFaceCss, '', fallbackFontFaceCss, '');
 
-  let themeSnippet: string | undefined;
+  const { cssBlock, themeSnippet } = renderUnifiedThemeBlock(outputFormat, [
+    { slug, fontFamily, fallbackFamilyNames, genericFamily, fontFamilyStack },
+  ]);
 
-  if (outputFormat === 'tailwind') {
-    const tailwindStack = `"${escapeDoubleQuoted(fontFamily)}", "${escapeDoubleQuoted(fallbackFamilyName)}", ${genericFamily}`;
-    themeSnippet = ['@theme {', `  ${cssVarName}: ${tailwindStack};`, '}'].join('\n');
-    blocks.push(themeSnippet);
-  } else if (outputFormat === 'panda') {
-    const pandaKey = formatPandaKey(slug);
-    const pandaValues = [
-      `'"${escapeDoubleQuoted(fontFamily)}"'`,
-      `'"${escapeDoubleQuoted(fallbackFamilyName)}"'`,
-      `'${genericFamily}'`,
-    ].join(', ');
-    themeSnippet = [
-      'tokens: {',
-      '  fonts: {',
-      `    ${pandaKey}: {`,
-      `      value: [${pandaValues}],`,
-      '    },',
-      '  },',
-      '}',
-    ].join('\n');
-    if (includeComments) {
-      blocks.push('/* Panda CSS theme tokens (panda.config.ts) */');
-    }
-    blocks.push(themeSnippet);
-  } else {
-    blocks.push(':root {', `  ${cssVarName}: ${fontFamilyStack};`, '}');
+  if (outputFormat === 'panda' && includeComments) {
+    blocks.push('/* Panda CSS theme tokens (panda.config.ts) */');
   }
+  blocks.push(cssBlock);
 
   return {
     format: outputFormat,
     charset,
     calculation,
+    fallbackCalculations,
+    fallbackFamilyNames,
     css: blocks.join('\n'),
     primaryFontFaceCss,
     fallbackFontFaceCss,
     fontFamilyStack,
     preloadHtml,
+    ...(themeSnippet !== undefined ? { themeSnippet } : {}),
+  };
+}
+
+function numericSortWeight(weight: number | string): number {
+  if (typeof weight === 'number') return weight;
+  const match = /^\s*(\d+)/.exec(weight);
+  return match ? Number(match[1]) : 400;
+}
+
+function styleSortRank(style: FontStyle): number {
+  if (style === 'normal') return 0;
+  if (style === 'italic') return 1;
+  return 2;
+}
+
+function pickRepresentativeEntry(
+  items: ReadonlyArray<{
+    entry: BatchFontEntry;
+    fontWeight: number | string;
+    fontStyle: FontStyle;
+  }>,
+): { entry: BatchFontEntry; fontWeight: number | string; fontStyle: FontStyle } {
+  let best = items[0]!;
+  let bestScore = Number.NEGATIVE_INFINITY;
+
+  for (const item of items) {
+    const isNormal = item.fontStyle === 'normal' ? 1000 : 0;
+    const coverageScore = item.entry.font.charWidthSample.coverage * 500;
+    const weightDistance = Math.abs(numericSortWeight(item.fontWeight) - 400);
+    const weightScore = Math.max(0, 200 - weightDistance);
+    const score = isNormal + coverageScore + weightScore;
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Pure batch generator that groups multiple parsed font binaries by normalized font-family
+ * (inferring weight/style from OpenType OS/2 + name tables), emits a single unified stylesheet
+ * with deduplicated per-family fallback overrides (supporting multi-OS cascades), and produces
+ * a consolidated HTML `<link rel="preload">` manifest.
+ */
+export function generateBatchFallbackCss(
+  entries: ReadonlyArray<BatchFontEntry>,
+  options: GenerateBatchCssOptions = {},
+): GeneratedBatchFallbackOutput {
+  if (entries.length === 0) {
+    throw new TipoError('EMPTY_INPUT', 'generateBatchFallbackCss requires at least one font entry.');
+  }
+
+  const outputFormat: OutputFormat = options.format ?? 'css';
+  if (outputFormat !== 'css' && outputFormat !== 'tailwind' && outputFormat !== 'panda') {
+    throw new TipoError(
+      'INVALID_OPTION',
+      `Unsupported output format "${String(outputFormat)}". Expected: ${OUTPUT_FORMATS.join(', ')}`,
+    );
+  }
+
+  const defaultDisplay = options.fontDisplay ?? 'swap';
+  const includeComments = options.includeComments ?? true;
+  const crossOrigin = options.crossOrigin === undefined ? 'anonymous' : options.crossOrigin;
+  const rawPublicBase = options.publicBase ?? '/fonts';
+  const publicBase = rawPublicBase.endsWith('/') ? rawPublicBase.slice(0, -1) : rawPublicBase;
+
+  interface PreparedItem {
+    entry: BatchFontEntry;
+    fontFamily: string;
+    slug: string;
+    src: string;
+    effectiveFormat: FontFormat;
+    fontWeight: number | string;
+    fontStyle: FontStyle;
+    fontDisplay: string;
+  }
+
+  const grouped = new Map<string, PreparedItem[]>();
+
+  for (const entry of entries) {
+    const fontFamily = entry.fontFamily?.trim() || normalizeGroupingFamily(entry.font);
+    const slug = toSlug(fontFamily);
+    const effectiveFormat = entry.fontFormat ?? inferFormatFromSrc(entry.src ?? entry.fileName, entry.font.format);
+    const fontWeight = entry.fontWeight ?? resolveDefaultFontWeight(entry.font);
+    const fontStyle = entry.fontStyle ?? entry.font.style;
+    const fontDisplay = entry.fontDisplay ?? defaultDisplay;
+    const derivedFile =
+      entry.fileName?.trim() ||
+      `${slug}-${String(fontWeight).replace(/\s+/g, '-')}-${fontStyle}.${effectiveFormat}`;
+    const src = entry.src?.trim() || `${publicBase}/${derivedFile}`;
+
+    const groupKey = fontFamily.toLowerCase();
+    const list = grouped.get(groupKey);
+    const item: PreparedItem = {
+      entry,
+      fontFamily,
+      slug,
+      src,
+      effectiveFormat,
+      fontWeight,
+      fontStyle,
+      fontDisplay,
+    };
+    if (list) {
+      list.push(item);
+    } else {
+      grouped.set(groupKey, [item]);
+    }
+  }
+
+  const sortedGroupKeys = [...grouped.keys()].sort((a, b) => a.localeCompare(b));
+  const families: BatchFontFamilyGroup[] = [];
+  const allPreloadTags: string[] = [];
+  const seenPreloadHrefs = new Set<string>();
+  const familyCssSections: string[] = [];
+
+  for (const key of sortedGroupKeys) {
+    const items = grouped.get(key)!;
+    items.sort((a, b) => {
+      const styleDiff = styleSortRank(a.fontStyle) - styleSortRank(b.fontStyle);
+      if (styleDiff !== 0) return styleDiff;
+      const weightDiff = numericSortWeight(a.fontWeight) - numericSortWeight(b.fontWeight);
+      if (weightDiff !== 0) return weightDiff;
+      return a.src.localeCompare(b.src);
+    });
+
+    const representative = pickRepresentativeEntry(items);
+    const fontFamily = items[0]!.fontFamily;
+    const slug = items[0]!.slug;
+    const fallbackInput = representative.entry.fallback ?? options.fallback;
+    const fallbackCalculations = resolveCalculationsForFont(
+      representative.entry.font,
+      fallbackInput,
+    );
+    const primaryCalculation = fallbackCalculations[0]!;
+    const genericFamily = primaryCalculation.fallback.genericFamily;
+    const baseFallbackName =
+      representative.entry.fallbackFamilyName?.trim() || `${fontFamily} Fallback`;
+
+    const { fallbackFamilyNames, fallbackFontFaceCss } = renderFallbackFontFaces(
+      fallbackCalculations,
+      baseFallbackName,
+    );
+    const fontFamilyStack = buildFontFamilyStack(fontFamily, fallbackFamilyNames, genericFamily);
+
+    const variants: BatchFontVariantOutput[] = [];
+    const familyPreloads: string[] = [];
+    const variantFaces: string[] = [];
+
+    for (const item of items) {
+      const primaryFontFaceCss = renderPrimaryFontFace({
+        fontFamily,
+        src: item.src,
+        cssFormat: toCssFontFormat(item.effectiveFormat),
+        fontWeight: item.fontWeight,
+        fontStyle: item.fontStyle,
+        fontDisplay: item.fontDisplay,
+        unicodeRange: item.entry.unicodeRange,
+      });
+
+      const preloadTag = buildPreloadHtml(item.src, item.effectiveFormat, crossOrigin);
+      const variantCalc = calculateFallbackMetrics(
+        item.entry.font,
+        primaryCalculation.fallback,
+      );
+
+      variants.push({
+        ...(item.entry.fileName ? { fileName: item.entry.fileName } : {}),
+        src: item.src,
+        fontFamily,
+        fontWeight: item.fontWeight,
+        fontStyle: item.fontStyle,
+        ...(item.entry.unicodeRange ? { unicodeRange: item.entry.unicodeRange } : {}),
+        primaryFontFaceCss,
+        preloadHtml: preloadTag,
+        calculation: variantCalc,
+      });
+
+      variantFaces.push(primaryFontFaceCss);
+      familyPreloads.push(preloadTag);
+      if (!seenPreloadHrefs.has(item.src)) {
+        seenPreloadHrefs.add(item.src);
+        allPreloadTags.push(preloadTag);
+      }
+    }
+
+    const sectionLines: string[] = [];
+    if (includeComments) {
+      const fallbackLabel = fallbackCalculations.map((c) => c.fallback.name).join(' -> ');
+      const repFont = representative.entry.font;
+      sectionLines.push(
+        `/* ${fontFamily} (${variants.length} ${variants.length === 1 ? 'variant' : 'variants'} -> ${fallbackLabel}) */`,
+        `/* Metrics: UPM ${repFont.unitsPerEm}, ascent ${repFont.ascent}, descent ${repFont.descent}, lineGap ${repFont.lineGap} (${repFont.verticalMetricsSource}, charset ${repFont.charset}) | Est. CLS reduction: ~${primaryCalculation.cls.estimatedClsReductionPercent}% */`,
+      );
+    }
+    sectionLines.push(variantFaces.join('\n\n'), '', fallbackFontFaceCss);
+    const familyCss = sectionLines.join('\n');
+    familyCssSections.push(familyCss);
+
+    families.push({
+      fontFamily,
+      slug,
+      fallbackFamilyNames,
+      genericFamily,
+      fontFamilyStack,
+      calculation: primaryCalculation,
+      fallbackCalculations,
+      fallbackFontFaceCss,
+      variants,
+      preloadHtml: familyPreloads,
+      css: familyCss,
+    });
+  }
+
+  const { cssBlock, themeSnippet } = renderUnifiedThemeBlock(
+    outputFormat,
+    families.map((f) => ({
+      slug: f.slug,
+      fontFamily: f.fontFamily,
+      fallbackFamilyNames: f.fallbackFamilyNames,
+      genericFamily: f.genericFamily,
+      fontFamilyStack: f.fontFamilyStack,
+    })),
+  );
+
+  const stylesheetBlocks: string[] = [];
+  if (includeComments) {
+    stylesheetBlocks.push(
+      `/* Generated by Tipo — Batch Zero-CLS Stylesheet (${families.length} ${families.length === 1 ? 'family' : 'families'}, ${entries.length} ${entries.length === 1 ? 'font' : 'fonts'}) */`,
+      '',
+    );
+  }
+  stylesheetBlocks.push(familyCssSections.join('\n\n'), '');
+  if (outputFormat === 'panda' && includeComments) {
+    stylesheetBlocks.push('/* Panda CSS theme tokens (panda.config.ts) */');
+  }
+  stylesheetBlocks.push(cssBlock);
+
+  return {
+    format: outputFormat,
+    totalFonts: entries.length,
+    families,
+    css: stylesheetBlocks.join('\n'),
+    preloadHtml: allPreloadTags.join('\n'),
     ...(themeSnippet !== undefined ? { themeSnippet } : {}),
   };
 }

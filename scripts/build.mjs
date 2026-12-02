@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 import * as esbuild from 'esbuild';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +27,20 @@ fs.writeFileSync(
   'utf8',
 );
 
+const forbiddenNodePatterns = [
+  /from\s+["']node:/,
+  /require\s*\(\s*["'](?:fs|path|zlib|crypto|os|stream|buffer|node:)/,
+];
+
+function verifyBrowserClean(filename) {
+  const bundleText = fs.readFileSync(path.join(distDir, filename), 'utf8');
+  for (const pattern of forbiddenNodePatterns) {
+    if (pattern.test(bundleText)) {
+      throw new Error(`Browser compatibility check failed: matched ${pattern} in dist/${filename}`);
+    }
+  }
+}
+
 // 2. Bundle browser + Node ESM entrypoint (zero Node builtins, pure JS WOFF1 + WOFF2)
 const indexResult = await esbuild.build({
   entryPoints: [path.join(root, 'src/index.ts')],
@@ -36,6 +50,7 @@ const indexResult = await esbuild.build({
   platform: 'browser',
   target: ['es2022'],
   minify: true,
+  treeShaking: true,
   sourcemap: false,
   metafile: true,
   banner: {
@@ -43,17 +58,41 @@ const indexResult = await esbuild.build({
   },
 });
 
-// 3. Verify browser compatibility on dist/index.mjs (no accidental Node builtin imports)
-const bundleText = fs.readFileSync(path.join(distDir, 'index.mjs'), 'utf8');
-const forbiddenNodePatterns = [
-  /from\s+["']node:/,
-  /require\s*\(\s*["'](?:fs|path|zlib|crypto|os|stream|buffer|node:)/,
-];
-for (const pattern of forbiddenNodePatterns) {
-  if (pattern.test(bundleText)) {
-    throw new Error(`Browser compatibility check failed: matched ${pattern} in dist/index.mjs`);
-  }
-}
+verifyBrowserClean('index.mjs');
+
+// 3. Bundle minified browser CDN entrypoint (dist/tipo.min.js — ESM + globalThis.Tipo)
+const cdnEntrySource = [
+  "import * as Tipo from './src/index.ts';",
+  "export * from './src/index.ts';",
+  'export default Tipo;',
+  "if (typeof globalThis !== 'undefined' && !('Tipo' in globalThis)) {",
+  '  Object.defineProperty(globalThis, "Tipo", { value: Tipo, configurable: true, enumerable: false });',
+  '}',
+].join('\n');
+
+const cdnResult = await esbuild.build({
+  stdin: {
+    contents: cdnEntrySource,
+    resolveDir: root,
+    sourcefile: 'tipo-cdn-entry.ts',
+    loader: 'ts',
+  },
+  outfile: path.join(distDir, 'tipo.min.js'),
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: ['es2022'],
+  minify: true,
+  treeShaking: true,
+  legalComments: 'none',
+  sourcemap: false,
+  metafile: true,
+  banner: {
+    js: '/* Tipo v1.2.0 CDN — https://lab.roier.systems/tipo | MIT */',
+  },
+});
+
+verifyBrowserClean('tipo.min.js');
 
 // 4. Bundle Node-only Vite plugin subpath export (dist/vite.mjs), sharing dist/index.mjs
 const externalIndexPlugin = {
@@ -74,6 +113,7 @@ const viteResult = await esbuild.build({
   platform: 'node',
   target: ['node18'],
   minify: true,
+  treeShaking: true,
   sourcemap: false,
   plugins: [externalIndexPlugin],
   banner: {
@@ -81,20 +121,50 @@ const viteResult = await esbuild.build({
   },
 });
 
-function reportBundle(filename) {
+function measureBundle(filename) {
   const fullPath = path.join(distDir, filename);
   const raw = fs.readFileSync(fullPath);
-  const gzBytes = gzipSync(raw, { level: 9 }).byteLength;
-  console.log(
-    `Built dist/${filename} (${(raw.byteLength / 1024).toFixed(1)} kB raw, ${(gzBytes / 1024).toFixed(1)} kB gzipped)`,
-  );
+  const gz = gzipSync(raw, { level: 9 }).byteLength;
+  const br = brotliCompressSync(raw, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
+      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+    },
+  }).byteLength;
+  return {
+    file: `dist/${filename}`,
+    rawBytes: raw.byteLength,
+    gzBytes: gz,
+    brBytes: br,
+  };
 }
 
-reportBundle('index.mjs');
-reportBundle('vite.mjs');
+function formatKb(bytes) {
+  return `${(bytes / 1024).toFixed(2)} kB`;
+}
+
+const rows = [
+  measureBundle('index.mjs'),
+  measureBundle('tipo.min.js'),
+  measureBundle('vite.mjs'),
+];
+
+console.log('\nTipo Bundle Size Report:');
+console.log('┌──────────────────┬──────────────┬──────────────┬──────────────┐');
+console.log('│ Artifact         │ Raw          │ Gzip (L9)    │ Brotli (Q11) │');
+console.log('├──────────────────┼──────────────┼──────────────┼──────────────┤');
+for (const row of rows) {
+  console.log(
+    `│ ${row.file.padEnd(16)} │ ${formatKb(row.rawBytes).padStart(12)} │ ${formatKb(row.gzBytes).padStart(12)} │ ${formatKb(row.brBytes).padStart(12)} │`,
+  );
+}
+console.log('└──────────────────┴──────────────┴──────────────┴──────────────┘\n');
 
 if (indexResult.warnings.length > 0) {
   console.warn('esbuild index warnings:', indexResult.warnings);
+}
+if (cdnResult.warnings.length > 0) {
+  console.warn('esbuild cdn warnings:', cdnResult.warnings);
 }
 if (viteResult.warnings.length > 0) {
   console.warn('esbuild vite warnings:', viteResult.warnings);

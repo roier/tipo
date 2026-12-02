@@ -15,6 +15,7 @@ export {
   getFallbackAvgCharWidth,
   recommendFallback,
   resolveFallbackProfile,
+  resolveFallbackProfiles,
 } from './fallbacks.js';
 
 export {
@@ -22,23 +23,35 @@ export {
   formatOverridePercent,
 } from './metrics.js';
 
-export { generateFallbackCss, OUTPUT_FORMATS } from './css.js';
+export {
+  generateBatchFallbackCss,
+  generateFallbackCss,
+  OUTPUT_FORMATS,
+} from './css.js';
 
 export { TipoError } from './types.js';
 
 export type {
+  BatchFontEntry,
+  BatchFontFamilyGroup,
+  BatchFontVariantOutput,
   CharsetPreset,
   CharWidthSample,
   ClsEstimate,
+  FallbackAuditRating,
   FallbackCalculationResult,
   FallbackFontName,
   FallbackFontProfile,
+  FallbackInput,
   FallbackOverrides,
+  FallbackVisualAudit,
   FontFormat,
   FontStyle,
   FontVariationAxis,
   FvarTableMetrics,
+  GenerateBatchCssOptions,
   GenerateCssOptions,
+  GeneratedBatchFallbackOutput,
   GeneratedFallbackOutput,
   GenericFontFamily,
   HeadTableMetrics,
@@ -51,6 +64,7 @@ export type {
   ParsedFontMetrics,
   ParsedFontTables,
   ParseFontOptions,
+  SingleFallbackInput,
   TipoErrorCode,
   VariableFontMetrics,
 } from './types.js';

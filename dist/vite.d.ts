@@ -1,4 +1,4 @@
-import { CharsetPreset, FallbackFontName, FallbackFontProfile, FontStyle, GenericFontFamily, OutputFormat } from './index.js';
+import { CharsetPreset, FallbackInput, FontStyle, GenericFontFamily, OutputFormat } from './index.js';
 export interface TipoViteFontEntry {
     /** Absolute or project-relative path to a local font file (.woff2, .woff, .ttf, .otf) */
     path: string;
@@ -6,8 +6,8 @@ export interface TipoViteFontEntry {
     src?: string;
     /** Override the primary @font-face font-family name */
     fontFamily?: string;
-    /** System fallback font name or custom profile (defaults to auto-recommended) */
-    fallback?: FallbackFontName | FallbackFontProfile | (string & {});
+    /** System fallback font name, cascade, or custom profile (defaults to auto-recommended) */
+    fallback?: FallbackInput;
     /** Override the generated fallback @font-face font-family name */
     fallbackFamilyName?: string;
     /** Override CSS font-weight (defaults to variable wght range or parsed weight) */
@@ -42,8 +42,8 @@ export interface TipoVitePluginOptions {
     format?: OutputFormat;
     /** Default character frequency weighting preset (defaults to 'en-es') */
     charset?: CharsetPreset;
-    /** Default system fallback profile when not specified per font */
-    fallback?: FallbackFontName | FallbackFontProfile | (string & {});
+    /** Default system fallback profile or cascade when not specified per font */
+    fallback?: FallbackInput;
     /** Include explanatory metric header comments in generated CSS (defaults to true) */
     includeComments?: boolean;
 }

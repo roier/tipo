@@ -3,7 +3,14 @@ export type OutputFormat = 'css' | 'tailwind' | 'panda';
 export type CharsetPreset = 'en-es' | 'latin-ext' | 'cjk';
 export type FontStyle = 'normal' | 'italic' | 'oblique';
 export type GenericFontFamily = 'sans-serif' | 'serif' | 'monospace' | 'system-ui';
-export type FallbackFontName = 'Arial' | 'Helvetica Neue' | 'Times New Roman' | 'Georgia' | 'Roboto' | 'Verdana' | 'Courier New';
+export type FallbackFontName = 'Arial' | 'Helvetica Neue' | 'SF Pro' | 'Segoe UI' | 'Liberation Sans' | 'Noto Sans' | 'Times New Roman' | 'Georgia' | 'Roboto' | 'Verdana' | 'Courier New';
+export type SingleFallbackInput = FallbackFontName | FallbackFontProfile | (string & {});
+/**
+ * Accepts a single fallback name/profile, a comma-separated fallback list
+ * (e.g. `'Arial,"Helvetica Neue"'`), or an array of OS fallback names/profiles
+ * (e.g. `['SF Pro', 'Segoe UI', 'Arial']`).
+ */
+export type FallbackInput = SingleFallbackInput | ReadonlyArray<SingleFallbackInput>;
 export type TipoErrorCode = 'EMPTY_INPUT' | 'UNSUPPORTED_FORMAT' | 'CORRUPT_HEADER' | 'CORRUPT_TABLE' | 'MISSING_TABLE' | 'DECOMPRESSION_FAILED' | 'UNKNOWN_FALLBACK' | 'INVALID_OPTION';
 export declare class TipoError extends Error {
     readonly code: TipoErrorCode;
@@ -203,6 +210,23 @@ export interface ClsEstimate {
     rating: 'excellent' | 'good' | 'moderate';
     summary: string;
 }
+export type FallbackAuditRating = 'excellent' | 'good' | 'warn';
+export interface FallbackVisualAudit {
+    /** Adjusted fallback x-height / web font x-height (1.000 = exact match; null if web font lacks OS/2 sxHeight) */
+    xHeightRatio: number | null;
+    /** Adjusted fallback cap-height / web font cap-height (1.000 = exact match; null if web font lacks OS/2 sCapHeight) */
+    capHeightRatio: number | null;
+    /** Relative raw ascent difference before overrides (%) */
+    ascentDeltaPercent: number;
+    /** Relative raw descent difference before overrides (%) */
+    descentDeltaPercent: number;
+    /** Relative raw weighted advance width difference before overrides (%) */
+    weightedAdvanceDeltaPercent: number;
+    /** Overall visual fidelity rating of the fallback pairing */
+    rating: FallbackAuditRating;
+    /** Actionable warnings when the chosen fallback deviates excessively from the web font */
+    warnings: string[];
+}
 export interface FallbackCalculationResult {
     charset: CharsetPreset;
     font: ParsedFontMetrics;
@@ -210,6 +234,7 @@ export interface FallbackCalculationResult {
     overrides: FallbackOverrides;
     comparison: MetricComparison;
     cls: ClsEstimate;
+    audit: FallbackVisualAudit;
 }
 export interface ParseFontOptions {
     /** Character frequency weighting preset (defaults to 'en-es') */
@@ -222,8 +247,12 @@ export interface ParseFontOptions {
 export interface GenerateCssOptions {
     /** Override the primary @font-face font-family name */
     fontFamily?: string;
-    /** Fallback font name or custom profile (defaults to auto-recommended system font) */
-    fallback?: FallbackFontName | FallbackFontProfile | (string & {});
+    /**
+     * Fallback font name, custom profile, comma-separated cascade (e.g. `'Arial,"Helvetica Neue"'`),
+     * or array of OS fallbacks (e.g. `['SF Pro', 'Segoe UI', 'Arial']`).
+     * Defaults to auto-recommended system font.
+     */
+    fallback?: FallbackInput;
     /** Override the generated fallback @font-face font-family name (defaults to "<fontFamily> Fallback") */
     fallbackFamilyName?: string;
     /** URL for the primary @font-face src and <link rel="preload"> snippet */
@@ -243,6 +272,8 @@ export interface GenerateCssOptions {
     fontStyle?: FontStyle;
     /** CSS font-display descriptor (defaults to 'swap') */
     fontDisplay?: 'swap' | 'optional' | 'fallback' | 'block' | 'auto';
+    /** Optional CSS unicode-range descriptor for subsetted web fonts */
+    unicodeRange?: string;
     /** Trailing generic family in the generated font-family stack */
     genericFamily?: GenericFontFamily;
     /** Include explanatory metric comments in generated CSS (default: true) */
@@ -253,12 +284,89 @@ export interface GenerateCssOptions {
 export interface GeneratedFallbackOutput {
     format: OutputFormat;
     charset: CharsetPreset;
+    /** Primary (first) fallback calculation */
     calculation: FallbackCalculationResult;
+    /** All per-OS fallback calculations in cascade order */
+    fallbackCalculations: FallbackCalculationResult[];
+    /** Generated fallback @font-face family names in cascade order */
+    fallbackFamilyNames: string[];
     css: string;
     primaryFontFaceCss: string;
     fallbackFontFaceCss: string;
     fontFamilyStack: string;
     preloadHtml: string;
     /** Extracted theme/token block for 'tailwind' (@theme) or 'panda' (tokens.fonts) formats */
+    themeSnippet?: string;
+}
+export interface BatchFontEntry {
+    /** Parsed font metrics (from parseFont / analyzeFontBuffer) */
+    font: ParsedFontMetrics;
+    /** URL for @font-face src and <link rel="preload"> */
+    src?: string;
+    /** Optional explicit font-family override (defaults to normalized family from OS/2 + name tables) */
+    fontFamily?: string;
+    /** Optional per-entry fallback override */
+    fallback?: FallbackInput;
+    /** Optional per-entry fallback family name override */
+    fallbackFamilyName?: string;
+    /** Optional explicit CSS font-weight override */
+    fontWeight?: number | string;
+    /** Optional explicit CSS font-style override */
+    fontStyle?: FontStyle;
+    /** Optional explicit CSS font-display override */
+    fontDisplay?: 'swap' | 'optional' | 'fallback' | 'block' | 'auto';
+    /** Optional explicit binary font format override */
+    fontFormat?: FontFormat;
+    /** Optional CSS unicode-range descriptor */
+    unicodeRange?: string;
+    /** Optional source filename label for metadata and derived src */
+    fileName?: string;
+}
+export interface GenerateBatchCssOptions {
+    /** Default fallback font(s) or cascade when an entry doesn't specify one */
+    fallback?: FallbackInput;
+    /** Output syntax format: 'css' | 'tailwind' | 'panda' (default: 'css') */
+    format?: OutputFormat;
+    /** Default CSS font-display descriptor (default: 'swap') */
+    fontDisplay?: 'swap' | 'optional' | 'fallback' | 'block' | 'auto';
+    /** Include explanatory metric header comments (default: true) */
+    includeComments?: boolean;
+    /** crossorigin attribute on <link rel="preload"> tags (default: 'anonymous') */
+    crossOrigin?: 'anonymous' | 'use-credentials' | false;
+    /** Public URL prefix when entry.src is omitted (default: '/fonts') */
+    publicBase?: string;
+}
+export interface BatchFontVariantOutput {
+    fileName?: string;
+    src: string;
+    fontFamily: string;
+    fontWeight: number | string;
+    fontStyle: FontStyle;
+    unicodeRange?: string;
+    primaryFontFaceCss: string;
+    preloadHtml: string;
+    calculation: FallbackCalculationResult;
+}
+export interface BatchFontFamilyGroup {
+    fontFamily: string;
+    slug: string;
+    fallbackFamilyNames: string[];
+    genericFamily: GenericFontFamily;
+    fontFamilyStack: string;
+    /** Representative (normal / weight closest to 400) primary fallback calculation for this family */
+    calculation: FallbackCalculationResult;
+    /** All per-OS fallback calculations in cascade order for this family */
+    fallbackCalculations: FallbackCalculationResult[];
+    fallbackFontFaceCss: string;
+    variants: BatchFontVariantOutput[];
+    preloadHtml: string[];
+    css: string;
+}
+export interface GeneratedBatchFallbackOutput {
+    format: OutputFormat;
+    totalFonts: number;
+    families: BatchFontFamilyGroup[];
+    css: string;
+    preloadHtml: string;
     themeSnippet?: string;
 }

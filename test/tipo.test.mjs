@@ -14,11 +14,13 @@ import {
   detectFontFormat,
   FALLBACK_FONT_NAMES,
   FALLBACK_FONTS,
+  generateBatchFallbackCss,
   generateFallbackCss,
   OUTPUT_FORMATS,
   parseFont,
   recommendFallback,
   resolveFallbackProfile,
+  resolveFallbackProfiles,
   TipoError,
 } from '../dist/index.mjs';
 import tipoPluginDefault, { tipoPlugin } from '../dist/vite.mjs';
@@ -27,6 +29,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const cliPath = path.join(rootDir, 'bin/tipo.mjs');
 
+const LIBERATION_DIR = '/usr/share/fonts/truetype/liberation';
 const LIBERATION_SANS = '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf';
 const LIBERATION_SERIF = '/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf';
 const LIBERATION_MONO = '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf';
@@ -312,8 +315,11 @@ describe('Tipo — real TTF, WOFF 1.0, OTF, and WOFF 2.0 metric extraction', () 
     assert.equal(woff2Calc.overrides.lineGapOverridePercent, otfCalc.overrides.lineGapOverridePercent);
   });
 
-  it('parses all real production .woff2 fonts from mezcalmur-shop with valid 70%–135% size-adjust and CSS', () => {
-    assert.ok(fs.existsSync(MEZCALMUR_FONTS_DIR), 'Expected mezcalmur-shop fonts directory');
+  it('parses all real production .woff2 fonts from mezcalmur-shop with valid 70%–135% size-adjust and CSS', (t) => {
+    if (!fs.existsSync(MEZCALMUR_FONTS_DIR)) {
+      t.skip('mezcalmur-shop workspace fonts not mounted in CI');
+      return;
+    }
     const fontFiles = fs
       .readdirSync(MEZCALMUR_FONTS_DIR)
       .filter((f) => f.endsWith('.woff2') && !f.includes('latin-ext'));
@@ -370,8 +376,8 @@ describe('Tipo — real TTF, WOFF 1.0, OTF, and WOFF 2.0 metric extraction', () 
 });
 
 describe('Tipo — built-in fallback profiles & CSS generation', () => {
-  it('supports all 7 built-in system fallbacks and case-insensitive aliases', () => {
-    assert.equal(FALLBACK_FONT_NAMES.length, 7);
+  it('supports all 11 built-in system fallbacks and case-insensitive aliases', () => {
+    assert.equal(FALLBACK_FONT_NAMES.length, 11);
     const parsed = parseFont(fs.readFileSync(LIBERATION_SANS));
 
     for (const name of FALLBACK_FONT_NAMES) {
@@ -393,16 +399,24 @@ describe('Tipo — built-in fallback profiles & CSS generation', () => {
     assert.equal(resolveFallbackProfile('helvetica').name, 'Helvetica Neue');
     assert.equal(resolveFallbackProfile('times').name, 'Times New Roman');
     assert.equal(resolveFallbackProfile('courier').name, 'Courier New');
+    assert.equal(resolveFallbackProfile('system-ui').name, 'SF Pro');
+    assert.equal(resolveFallbackProfile('-apple-system').name, 'SF Pro');
+    assert.equal(resolveFallbackProfile('San Francisco').name, 'SF Pro');
+    assert.equal(resolveFallbackProfile('segoe-ui').name, 'Segoe UI');
+    assert.equal(resolveFallbackProfile('liberation-sans').name, 'Liberation Sans');
+    assert.equal(resolveFallbackProfile('noto-sans').name, 'Noto Sans');
   });
 });
 
 describe('Tipo — CLI (bin/tipo.mjs)', () => {
   it('prints help and exits 0 on --help', () => {
     const stdout = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
-    assert.match(stdout, /Tipo v1\.1\.0/);
+    assert.match(stdout, /Tipo v1\.2\.0/);
+    assert.match(stdout, /--dir/);
     assert.match(stdout, /--fallback/);
     assert.match(stdout, /--charset/);
     assert.match(stdout, /--format/);
+    assert.match(stdout, /--preload-out/);
     assert.match(stdout, /--json/);
   });
 
@@ -432,16 +446,24 @@ describe('Tipo — CLI (bin/tipo.mjs)', () => {
     assert.match(stdout, /line-gap-override:\s*3\.27%;/);
   });
 
-  it('outputs valid structured JSON with --json on a real .woff2 file', () => {
+  it('outputs valid structured JSON with --json on a real font file', () => {
     const woff2File = path.join(MEZCALMUR_FONTS_DIR, 'libre-baskerville-400-normal-latin.woff2');
-    const stdout = execFileSync(process.execPath, [cliPath, woff2File, '--json'], {
+    const targetFile = fs.existsSync(woff2File) ? woff2File : LIBERATION_SERIF;
+    const stdout = execFileSync(process.execPath, [cliPath, targetFile, '--json'], {
       encoding: 'utf8',
     });
 
     const data = JSON.parse(stdout);
-    assert.equal(data.calculation.font.format, 'woff2');
-    assert.equal(data.calculation.font.family, 'Libre Baskerville');
+    if (fs.existsSync(woff2File)) {
+      assert.equal(data.calculation.font.format, 'woff2');
+      assert.equal(data.calculation.font.family, 'Libre Baskerville');
+    } else {
+      assert.equal(data.calculation.font.format, 'ttf');
+      assert.equal(data.calculation.font.family, 'Liberation Serif');
+    }
     assert.ok(data.calculation.overrides.sizeAdjust > 0.7 && data.calculation.overrides.sizeAdjust < 1.35);
+    assert.ok(data.calculation.audit && typeof data.calculation.audit.rating === 'string');
+    assert.ok(Array.isArray(data.calculation.audit.warnings));
     assert.ok(typeof data.css === 'string' && data.css.includes('@font-face'));
     assert.ok(typeof data.preloadHtml === 'string' && data.preloadHtml.includes('rel="preload"'));
   });
@@ -689,18 +711,21 @@ describe('Tipo v1.1 — Output formats (css, tailwind, panda)', () => {
 });
 
 describe('Tipo v1.1 — Vite plugin (@roier/tipo/vite)', () => {
-  it('resolves virtual:tipo-fonts.css and generates zero-CLS CSS from a real local .woff2 font', () => {
+  it('resolves virtual:tipo-fonts.css and generates zero-CLS CSS from a real local font', () => {
     assert.equal(tipoPluginDefault, tipoPlugin);
 
     const woff2File = path.join(MEZCALMUR_FONTS_DIR, 'libre-baskerville-400-normal-latin.woff2');
-    assert.ok(fs.existsSync(woff2File), 'Expected real local .woff2 font fixture');
+    const hasWoff2 = fs.existsSync(woff2File);
+    const fixtureFile = hasWoff2 ? woff2File : LIBERATION_SERIF;
+    const expectedSrc = hasWoff2 ? '/fonts/libre-baskerville.woff2' : '/fonts/liberation-serif.ttf';
+    const expectedFormat = hasWoff2 ? 'woff2' : 'truetype';
 
     const plugin = tipoPlugin({
       fonts: [
         {
-          path: woff2File,
+          path: fixtureFile,
           fontFamily: 'Libre Baskerville',
-          src: '/fonts/libre-baskerville.woff2',
+          src: expectedSrc,
         },
       ],
       charset: 'latin-ext',
@@ -716,7 +741,7 @@ describe('Tipo v1.1 — Vite plugin (@roier/tipo/vite)', () => {
     assert.match(css, /@font-face\s*\{/);
     assert.match(css, /font-family:\s*'Libre Baskerville';/);
     assert.match(css, /font-family:\s*'Libre Baskerville Fallback';/);
-    assert.match(css, /src:\s*url\('\/fonts\/libre-baskerville\.woff2'\)\s*format\('woff2'\);/);
+    assert.ok(css.includes(`src: url('${expectedSrc}') format('${expectedFormat}');`));
     assert.match(css, /size-adjust:\s*\d+\.\d{2}%;/);
     assert.match(css, /ascent-override:\s*\d+\.\d{2}%;/);
     assert.match(css, /descent-override:\s*\d+\.\d{2}%;/);
@@ -729,7 +754,7 @@ describe('Tipo v1.1 — Vite plugin (@roier/tipo/vite)', () => {
     let reloaded = false;
     const mockMod = { id: '\0virtual:tipo-fonts.css' };
     const hmrResult = plugin.handleHotUpdate({
-      file: woff2File,
+      file: fixtureFile,
       server: {
         moduleGraph: {
           getModuleById: (id) => (id === '\0virtual:tipo-fonts.css' ? mockMod : undefined),
@@ -751,10 +776,277 @@ describe('Tipo v1.1 — Vite plugin (@roier/tipo/vite)', () => {
     // Verify custom virtualId works
     const customPlugin = tipoPlugin({
       virtualId: 'virtual:brand-fonts.css',
-      fonts: [woff2File],
+      fonts: [fixtureFile],
     });
     assert.equal(customPlugin.resolveId('virtual:brand-fonts.css'), '\0virtual:brand-fonts.css');
     const customCss = customPlugin.load('\0virtual:brand-fonts.css');
     assert.ok(typeof customCss === 'string' && customCss.includes('size-adjust:'));
+  });
+});
+
+describe('Tipo v1.2 — Multi-OS fallback profiles & cascades', () => {
+  it('provides verified metrics for SF Pro, Segoe UI, Liberation Sans, and Noto Sans', () => {
+    const sfPro = FALLBACK_FONTS['SF Pro'];
+    const segoeUi = FALLBACK_FONTS['Segoe UI'];
+    const liberationSans = FALLBACK_FONTS['Liberation Sans'];
+    const notoSans = FALLBACK_FONTS['Noto Sans'];
+
+    assert.equal(sfPro.unitsPerEm, 2048);
+    assert.equal(sfPro.ascent, 1980);
+    assert.equal(sfPro.descent, -432);
+    assert.equal(segoeUi.unitsPerEm, 2048);
+    assert.equal(segoeUi.ascent, 2210);
+    assert.equal(segoeUi.descent, -514);
+    assert.equal(liberationSans.unitsPerEm, 2048);
+    assert.equal(liberationSans.ascent, 1854);
+    assert.equal(notoSans.unitsPerEm, 1000);
+    assert.equal(notoSans.ascent, 1069);
+    assert.equal(notoSans.descent, -293);
+
+    // Real LiberationSans-Regular.ttf vs Liberation Sans fallback profile locks 1:1
+    const parsed = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+    const exactCalc = calculateFallbackMetrics(parsed, 'Liberation Sans');
+    assert.equal(exactCalc.overrides.sizeAdjust, 1);
+    assert.equal(exactCalc.audit.xHeightRatio, 1);
+    assert.equal(exactCalc.audit.capHeightRatio, 1);
+    assert.equal(exactCalc.audit.ascentDeltaPercent, 0);
+    assert.equal(exactCalc.audit.descentDeltaPercent, 0);
+    assert.equal(exactCalc.audit.weightedAdvanceDeltaPercent, 0);
+    assert.equal(exactCalc.audit.rating, 'excellent');
+    assert.deepEqual(exactCalc.audit.warnings, []);
+  });
+
+  it('generates per-OS adjusted @font-face cascades for array and comma-separated fallbacks', () => {
+    const parsed = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+
+    const resolvedFromStr = resolveFallbackProfiles('Arial,"Helvetica Neue", system-ui, Arial');
+    assert.deepEqual(
+      resolvedFromStr.map((p) => p.name),
+      ['Arial', 'Helvetica Neue', 'SF Pro'],
+    );
+
+    const cascadeOut = generateFallbackCss(parsed, {
+      fontFamily: 'Brand Sans',
+      fallback: ['SF Pro', 'Segoe UI', 'Arial'],
+      src: '/fonts/brand-sans.woff2',
+    });
+
+    assert.equal(cascadeOut.fallbackCalculations.length, 3);
+    assert.deepEqual(cascadeOut.fallbackFamilyNames, [
+      'Brand Sans Fallback (SF Pro)',
+      'Brand Sans Fallback (Segoe UI)',
+      'Brand Sans Fallback (Arial)',
+    ]);
+    assert.match(cascadeOut.fallbackFontFaceCss, /font-family:\s*'Brand Sans Fallback \(SF Pro\)';/);
+    assert.match(cascadeOut.fallbackFontFaceCss, /font-family:\s*'Brand Sans Fallback \(Segoe UI\)';/);
+    assert.match(cascadeOut.fallbackFontFaceCss, /font-family:\s*'Brand Sans Fallback \(Arial\)';/);
+    assert.equal(
+      cascadeOut.fontFamilyStack,
+      "'Brand Sans', 'Brand Sans Fallback (SF Pro)', 'Brand Sans Fallback (Segoe UI)', 'Brand Sans Fallback (Arial)', sans-serif",
+    );
+
+    // Distinct OS profiles must produce distinct size-adjust percentages
+    const adjustValues = new Set(cascadeOut.fallbackCalculations.map((c) => c.overrides.sizeAdjustPercent));
+    assert.equal(adjustValues.size, 3);
+
+    // CLI comma-separated multi-fallback cascade
+    const cliCss = execFileSync(
+      process.execPath,
+      [
+        cliPath,
+        LIBERATION_SANS,
+        '--name',
+        'Brand Sans',
+        '--fallback',
+        'Arial,"Helvetica Neue"',
+        '--format',
+        'tailwind',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.match(cliCss, /font-family:\s*'Brand Sans Fallback \(Arial\)';/);
+    assert.match(cliCss, /font-family:\s*'Brand Sans Fallback \(Helvetica Neue\)';/);
+    assert.match(
+      cliCss,
+      /--font-brand-sans:\s*"Brand Sans", "Brand Sans Fallback \(Arial\)", "Brand Sans Fallback \(Helvetica Neue\)", sans-serif;/,
+    );
+  });
+});
+
+describe('Tipo v1.2 — Batch directory & glob grouping mode', () => {
+  it('groups Liberation family variants via generateBatchFallbackCss and CLI --dir + --preload-out', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tipo-batch-test-'));
+    const outCss = path.join(tmpDir, 'fonts.css');
+    const preloadFile = path.join(tmpDir, 'preload.html');
+
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          cliPath,
+          '--dir',
+          LIBERATION_DIR,
+          '--fallback',
+          'SF Pro,Segoe UI,Arial',
+          '--format',
+          'tailwind',
+          '--out',
+          outCss,
+          '--preload-out',
+          preloadFile,
+        ],
+        { encoding: 'utf8' },
+      );
+
+      const css = fs.readFileSync(outCss, 'utf8');
+      const preload = fs.readFileSync(preloadFile, 'utf8');
+
+      assert.match(css, /Batch Zero-CLS Stylesheet \(3 families, 12 fonts\)/);
+      assert.match(css, /font-family:\s*'Liberation Sans';/);
+      assert.match(css, /font-family:\s*'Liberation Serif';/);
+      assert.match(css, /font-family:\s*'Liberation Mono';/);
+      assert.match(css, /font-weight:\s*400;/);
+      assert.match(css, /font-weight:\s*700;/);
+      assert.match(css, /font-style:\s*italic;/);
+      assert.match(css, /@theme\s*\{/);
+      assert.match(css, /--font-liberation-sans:/);
+      assert.match(css, /--font-liberation-serif:/);
+      assert.match(css, /--font-liberation-mono:/);
+
+      const preloadLines = preload.trim().split('\n');
+      assert.equal(preloadLines.length, 12);
+      assert.ok(preloadLines.every((line) => line.includes('<link rel="preload"')));
+
+      // Unexpanded glob argument via CLI --json
+      const globPattern = path.join(LIBERATION_DIR, 'LiberationSans-*.ttf');
+      const globJson = JSON.parse(
+        execFileSync(process.execPath, [cliPath, globPattern, '--json'], { encoding: 'utf8' }),
+      );
+      assert.equal(globJson.totalFonts, 4);
+      assert.equal(globJson.families.length, 1);
+      assert.equal(globJson.families[0].fontFamily, 'Liberation Sans');
+      assert.equal(globJson.families[0].variants.length, 4);
+      assert.deepEqual(
+        globJson.families[0].variants.map((v) => `${v.fontStyle}-${v.fontWeight}`),
+        ['normal-400', 'normal-700', 'italic-400', 'italic-700'],
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('groups real production .woff2 fonts from mezcalmur-shop via CLI --dir (read-only)', (t) => {
+    if (!fs.existsSync(MEZCALMUR_FONTS_DIR)) {
+      t.skip('mezcalmur-shop workspace fonts not mounted in CI');
+      return;
+    }
+
+    const stdout = execFileSync(
+      process.execPath,
+      [cliPath, '--dir', MEZCALMUR_FONTS_DIR, '--json'],
+      { encoding: 'utf8' },
+    );
+    const data = JSON.parse(stdout);
+    assert.equal(data.totalFonts, 12);
+    assert.equal(data.families.length, 2);
+    assert.deepEqual(
+      data.families.map((f) => f.fontFamily),
+      ['Inknut Antiqua', 'Libre Baskerville'],
+    );
+    const inknut = data.families[0];
+    const baskerville = data.families[1];
+    assert.ok(inknut.variants.some((v) => v.fontWeight === 600));
+    assert.ok(inknut.variants.some((v) => v.fontWeight === 700));
+    assert.ok(baskerville.variants.some((v) => v.fontStyle === 'italic'));
+    assert.ok(data.css.includes("font-family: 'Inknut Antiqua Fallback';"));
+    assert.ok(data.css.includes("font-family: 'Libre Baskerville Fallback';"));
+
+    // Pure API check
+    const apiBatch = generateBatchFallbackCss(
+      fs
+        .readdirSync(MEZCALMUR_FONTS_DIR)
+        .filter((f) => f.endsWith('.woff2'))
+        .map((file) => ({
+          fileName: file,
+          font: analyzeFontBuffer(fs.readFileSync(path.join(MEZCALMUR_FONTS_DIR, file))),
+        })),
+      { format: 'panda' },
+    );
+    assert.equal(apiBatch.families.length, 2);
+    assert.ok(apiBatch.themeSnippet?.includes("'inknut-antiqua':"));
+    assert.ok(apiBatch.themeSnippet?.includes("'libre-baskerville':"));
+  });
+});
+
+describe('Tipo v1.2 — Visual audit report & warning thresholds', () => {
+  it('flags excessive fallback deviations with rating=warn and actionable warnings', () => {
+    const sans = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+    const serif = analyzeFontBuffer(fs.readFileSync(LIBERATION_SERIF));
+
+    const goodCalc = calculateFallbackMetrics(sans, 'Arial');
+    assert.equal(goodCalc.audit.rating, 'excellent');
+    assert.equal(goodCalc.audit.warnings.length, 0);
+    assert.ok(goodCalc.audit.xHeightRatio !== null && Math.abs(goodCalc.audit.xHeightRatio - 1) < 0.05);
+    assert.ok(goodCalc.audit.capHeightRatio !== null && Math.abs(goodCalc.audit.capHeightRatio - 1) < 0.05);
+
+    // Mismatched monospace fallback for a proportional sans-serif triggers multiple audit warnings
+    const mismatched = calculateFallbackMetrics(sans, 'Courier New');
+    assert.equal(mismatched.audit.rating, 'warn');
+    assert.ok(mismatched.audit.warnings.length >= 2);
+    assert.ok(mismatched.audit.warnings.some((w) => /Category mismatch/i.test(w)));
+    assert.ok(mismatched.audit.warnings.some((w) => /size-adjust|x-height/i.test(w)));
+    assert.ok(Math.abs(mismatched.audit.weightedAdvanceDeltaPercent) > 20);
+
+    // Serif paired with wide sans-serif Verdana also triggers warnings via CLI --json
+    const cliJson = JSON.parse(
+      execFileSync(process.execPath, [cliPath, LIBERATION_SERIF, '--fallback', 'Verdana', '--json'], {
+        encoding: 'utf8',
+      }),
+    );
+    assert.equal(cliJson.calculation.audit.rating, 'warn');
+    assert.ok(cliJson.calculation.audit.warnings.some((w) => /Category mismatch/i.test(w)));
+    assert.equal(typeof cliJson.calculation.audit.ascentDeltaPercent, 'number');
+    assert.equal(typeof cliJson.calculation.audit.descentDeltaPercent, 'number');
+    assert.equal(typeof cliJson.calculation.audit.weightedAdvanceDeltaPercent, 'number');
+
+    const serifGood = calculateFallbackMetrics(serif, 'Times New Roman');
+    assert.equal(serifGood.audit.rating, 'excellent');
+  });
+});
+
+describe('Tipo v1.2 — Browser CDN bundle (dist/tipo.min.js) & CLS benchmark', () => {
+  it('emits a zero-Node-builtin browser CDN ESM bundle identical in behavior to dist/index.mjs', async () => {
+    const cdnPath = path.join(rootDir, 'dist/tipo.min.js');
+    assert.ok(fs.existsSync(cdnPath), 'Expected dist/tipo.min.js to be built');
+
+    const rawCode = fs.readFileSync(cdnPath, 'utf8');
+    assert.doesNotMatch(rawCode, /from\s+["']node:/);
+    assert.doesNotMatch(rawCode, /require\s*\(\s*["'](?:fs|path|zlib|crypto|os|stream|buffer|node:)/);
+
+    const cdnMod = await import('../dist/tipo.min.js');
+    assert.equal(typeof cdnMod.analyzeFontBuffer, 'function');
+    assert.equal(typeof cdnMod.generateFallbackCss, 'function');
+    assert.equal(typeof cdnMod.generateBatchFallbackCss, 'function');
+    assert.equal(typeof cdnMod.resolveFallbackProfiles, 'function');
+
+    const buf = toPureArrayBuffer(fs.readFileSync(LIBERATION_SANS));
+    const parsed = cdnMod.analyzeFontBuffer(buf);
+    const out = cdnMod.generateFallbackCss(parsed, {
+      fontFamily: 'CDN Sans',
+      fallback: ['SF Pro', 'Segoe UI', 'Arial'],
+    });
+    assert.equal(out.fallbackCalculations.length, 3);
+    assert.equal(out.calculation.audit.rating, 'good');
+    assert.match(out.css, /size-adjust:/);
+
+    // Verify standalone CLS benchmark harness exists and has zero external script/stylesheet links
+    const benchPath = path.join(rootDir, 'examples/cls-benchmark.html');
+    assert.ok(fs.existsSync(benchPath), 'Expected examples/cls-benchmark.html');
+    const benchHtml = fs.readFileSync(benchPath, 'utf8');
+    assert.match(benchHtml, /PerformanceObserver/);
+    assert.match(benchHtml, /layout-shift/);
+    assert.match(benchHtml, /size-adjust/);
+    assert.doesNotMatch(benchHtml, /<script[^>]+src=/i);
+    assert.doesNotMatch(benchHtml, /<link[^>]+rel=["']stylesheet["']/i);
   });
 });

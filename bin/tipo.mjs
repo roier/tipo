@@ -7,12 +7,14 @@ import {
   analyzeFontBuffer,
   CHARSET_PRESETS,
   FALLBACK_FONT_NAMES,
+  generateBatchFallbackCss,
   generateFallbackCss,
   OUTPUT_FORMATS,
   TipoError,
 } from '../dist/index.mjs';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
+const SUPPORTED_EXTENSIONS = new Set(['.ttf', '.otf', '.woff', '.woff2']);
 
 const HELP_TEXT = `
 Tipo v${VERSION} — Zero-CLS Self-Hosted Font Fallback CSS Generator
@@ -20,15 +22,20 @@ https://lab.roier.systems/tipo
 
 Usage:
   tipo <font-file> [options]
+  tipo <font-files-or-glob...> [options]
+  tipo --dir <fonts-directory> [options]
 
 Supported formats:
   .ttf, .otf, .woff, .woff2 (static & variable fonts with OpenType fvar)
 
 Options:
-  -f, --fallback <name>    System fallback font (default: auto-recommended)
+  -d, --dir <directory>    Scan a directory of font files and group variants by family
+  -f, --fallback <list>    System fallback font or comma-separated multi-OS cascade
+                           (e.g. 'SF Pro,Segoe UI,Arial' or 'Arial,"Helvetica Neue"')
                            Choices: ${FALLBACK_FONT_NAMES.join(', ')}
   -n, --name <family>      Override primary font-family name
   -s, --src <url>          Font URL for @font-face src and <link rel="preload">
+      --public-base <url>  Public URL prefix for batch/dir src derivation (default: /fonts)
   -c, --charset <preset>   Character frequency weighting preset (default: en-es)
                            Choices: ${CHARSET_PRESETS.join(' | ')}
       --format <type>      Output syntax format (default: css)
@@ -38,15 +45,16 @@ Options:
       --display <value>    CSS font-display (default: swap)
       --no-comments        Omit explanatory comments from generated CSS
   -o, --out <file>         Write output (CSS, tokens, or JSON) to a file
-      --json               Output structured JSON (metrics, axes, overrides, CLS, CSS)
+      --preload-out <file> Write HTML <link rel="preload"> manifest to a file
+      --json               Output structured JSON (metrics, axes, overrides, audit, CLS, CSS)
   -v, --version            Print version
   -h, --help               Show this help message
 
 Examples:
-  npx github:roier/tipo ./fonts/BrandSans.woff2 --fallback Arial --name "Brand Sans" --src "/fonts/brand-sans.woff2"
-  npx github:roier/tipo ./fonts/BrandVariable.woff2 --format tailwind --charset latin-ext
-  npx github:roier/tipo ./fonts/Editorial.otf --format panda --out ./styles/fonts.ts
-  npx github:roier/tipo ./fonts/Display.ttf --charset cjk --json
+  npx github:roier/tipo ./fonts/BrandSans.woff2 --fallback "SF Pro,Segoe UI,Arial" --name "Brand Sans"
+  npx github:roier/tipo --dir ./public/fonts --out ./styles/fonts.css --preload-out ./styles/preload.html
+  npx github:roier/tipo ./public/fonts/*.woff2 --format tailwind --out ./styles/fonts.css
+  npx github:roier/tipo ./fonts/Editorial.otf --format panda --charset latin-ext --json
 `.trimStart();
 
 /**
@@ -59,21 +67,113 @@ function fail(message, code = 1) {
   process.exit(code);
 }
 
+/**
+ * @param {string} filePath
+ * @returns {boolean}
+ */
+function isSupportedFontFile(filePath) {
+  return SUPPORTED_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
+/**
+ * Converts a simple glob filename pattern (* and ?) into a case-insensitive RegExp.
+ * @param {string} pattern
+ * @returns {RegExp}
+ */
+function globSegmentToRegex(pattern) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  const regexStr = escaped.replace(/\*/g, '.*').replace(/\?/g, '.');
+  return new RegExp(`^${regexStr}$`, 'i');
+}
+
+/**
+ * Collects supported font files from a directory (sorted deterministically).
+ * @param {string} dirPath
+ * @returns {string[]}
+ */
+function scanFontDirectory(dirPath) {
+  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  /** @type {string[]} */
+  const files = [];
+  for (const entry of entries) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isFile() && isSupportedFontFile(entry.name)) {
+      files.push(full);
+    }
+  }
+  return files.sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Resolves a positional argument (file path, directory path, or unexpanded glob pattern).
+ * @param {string} rawInput
+ * @returns {{ files: string[]; expandedMulti: boolean }}
+ */
+function resolveInputTarget(rawInput) {
+  const hasGlob = rawInput.includes('*') || rawInput.includes('?');
+  if (hasGlob) {
+    const resolvedPattern = path.resolve(process.cwd(), rawInput);
+    const dir = path.dirname(resolvedPattern);
+    const basePattern = path.basename(resolvedPattern);
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+      fail(`Directory not found for glob "${rawInput}": ${dir}`);
+    }
+    const matcher = globSegmentToRegex(basePattern);
+    const matched = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile() && matcher.test(e.name) && isSupportedFontFile(e.name))
+      .map((e) => path.join(dir, e.name))
+      .sort((a, b) => a.localeCompare(b));
+    if (matched.length === 0) {
+      fail(`No supported font files matched pattern: ${rawInput}`);
+    }
+    return { files: matched, expandedMulti: true };
+  }
+
+  const resolvedPath = path.resolve(process.cwd(), rawInput);
+  if (!fs.existsSync(resolvedPath)) {
+    fail(`Font file or directory not found: ${resolvedPath}`);
+  }
+
+  const stat = fs.statSync(resolvedPath);
+  if (stat.isDirectory()) {
+    const scanned = scanFontDirectory(resolvedPath);
+    if (scanned.length === 0) {
+      fail(`No supported font files (.ttf, .otf, .woff, .woff2) found in directory: ${resolvedPath}`);
+    }
+    return { files: scanned, expandedMulti: true };
+  }
+
+  return { files: [resolvedPath], expandedMulti: false };
+}
+
+/**
+ * @param {string} outPath
+ * @param {string} content
+ */
+function writeTextFile(outPath, content) {
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, content, 'utf8');
+}
+
 /** @type {ReturnType<typeof parseArgs>} */
 let parsedArgs;
 try {
   parsedArgs = parseArgs({
     allowPositionals: true,
     options: {
+      dir: { type: 'string', short: 'd' },
       fallback: { type: 'string', short: 'f' },
       name: { type: 'string', short: 'n' },
       src: { type: 'string', short: 's' },
+      'public-base': { type: 'string' },
       charset: { type: 'string', short: 'c' },
       format: { type: 'string' },
       weight: { type: 'string' },
       style: { type: 'string' },
       display: { type: 'string' },
       out: { type: 'string', short: 'o' },
+      'preload-out': { type: 'string' },
       json: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: true },
       'no-comments': { type: 'boolean', default: false },
@@ -97,29 +197,56 @@ if (values.version) {
   process.exit(0);
 }
 
-const fontPath = positionals[0];
-if (!fontPath) {
+/** @type {string[]} */
+const resolvedFiles = [];
+const seenFiles = new Set();
+let isBatchMode = false;
+
+if (typeof values.dir === 'string') {
+  isBatchMode = true;
+  const resolvedDir = path.resolve(process.cwd(), values.dir);
+  if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
+    fail(`Font directory not found: ${resolvedDir}`);
+  }
+  const scanned = scanFontDirectory(resolvedDir);
+  if (scanned.length === 0) {
+    fail(`No supported font files (.ttf, .otf, .woff, .woff2) found in directory: ${resolvedDir}`);
+  }
+  for (const file of scanned) {
+    if (!seenFiles.has(file)) {
+      seenFiles.add(file);
+      resolvedFiles.push(file);
+    }
+  }
+}
+
+for (const pos of positionals) {
+  const { files, expandedMulti } = resolveInputTarget(pos);
+  if (expandedMulti) {
+    isBatchMode = true;
+  }
+  for (const file of files) {
+    if (!seenFiles.has(file)) {
+      seenFiles.add(file);
+      resolvedFiles.push(file);
+    }
+  }
+}
+
+if (resolvedFiles.length === 0) {
   process.stderr.write(HELP_TEXT);
   process.exit(1);
 }
 
-const resolvedPath = path.resolve(process.cwd(), fontPath);
-if (!fs.existsSync(resolvedPath)) {
-  fail(`Font file not found: ${resolvedPath}`);
-}
-
-/** @type {Buffer} */
-let rawBuffer;
-try {
-  rawBuffer = fs.readFileSync(resolvedPath);
-} catch (err) {
-  fail(`Unable to read "${resolvedPath}": ${err instanceof Error ? err.message : String(err)}`);
+if (resolvedFiles.length > 1) {
+  isBatchMode = true;
 }
 
 /** @typedef {import('../dist/index.mjs').CharsetPreset} CharsetPreset */
 /** @typedef {import('../dist/index.mjs').OutputFormat} OutputFormat */
 /** @typedef {import('../dist/index.mjs').FontStyle} FontStyle */
 /** @typedef {'swap' | 'optional' | 'fallback' | 'block' | 'auto'} FontDisplay */
+/** @typedef {import('../dist/index.mjs').BatchFontEntry} BatchFontEntry */
 
 try {
   /** @type {CharsetPreset | undefined} */
@@ -180,61 +307,150 @@ try {
     fontDisplay = values.display;
   }
 
-  const font = analyzeFontBuffer(rawBuffer, { charset });
-
-  const defaultSrc =
-    typeof values.src === 'string' ? values.src : `/fonts/${path.basename(resolvedPath)}`;
   const includeComments = values['no-comments'] ? false : Boolean(values.comments);
+  const publicBase =
+    typeof values['public-base'] === 'string' ? values['public-base'] : '/fonts';
 
-  const output = generateFallbackCss(font, {
-    fontFamily: typeof values.name === 'string' ? values.name : undefined,
-    fallback: typeof values.fallback === 'string' ? values.fallback : undefined,
-    src: defaultSrc,
-    format,
-    fontWeight: typeof values.weight === 'string' ? values.weight : undefined,
-    fontStyle,
-    fontDisplay,
-    includeComments,
-  });
+  if (isBatchMode) {
+    /** @type {BatchFontEntry[]} */
+    const entries = resolvedFiles.map((filePath) => {
+      /** @type {Buffer} */
+      let rawBuffer;
+      try {
+        rawBuffer = fs.readFileSync(filePath);
+      } catch (err) {
+        fail(`Unable to read "${filePath}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const parsed = analyzeFontBuffer(rawBuffer, { charset });
+      const fileName = path.basename(filePath);
+      return {
+        font: parsed,
+        fileName,
+        fontFamily: typeof values.name === 'string' ? values.name : undefined,
+        fontWeight: typeof values.weight === 'string' ? values.weight : undefined,
+        fontStyle,
+        fontDisplay,
+      };
+    });
 
-  const payload = values.json
-    ? `${JSON.stringify(output, null, 2)}\n`
-    : `${output.css}\n`;
+    const batchOutput = generateBatchFallbackCss(entries, {
+      fallback: typeof values.fallback === 'string' ? values.fallback : undefined,
+      format,
+      fontDisplay,
+      includeComments,
+      publicBase,
+    });
 
-  const axisSummary =
-    font.variable?.isVariable && font.variable.axes.length > 0
-      ? ` | Axes: ${font.variable.axes.map((a) => `${a.tag} ${a.minValue}..${a.maxValue}`).join(', ')}`
-      : '';
+    const payload = values.json
+      ? `${JSON.stringify(batchOutput, null, 2)}\n`
+      : `${batchOutput.css}\n`;
 
-  if (typeof values.out === 'string') {
-    const outPath = path.resolve(process.cwd(), values.out);
-    fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    fs.writeFileSync(outPath, payload, 'utf8');
-    const { overrides, fallback, cls } = output.calculation;
-    process.stderr.write(
-      [
-        `Wrote ${values.json ? 'JSON' : output.format.toUpperCase()} to ${outPath}`,
-        `Font: ${font.family} (${font.format.toUpperCase()}, UPM ${font.unitsPerEm}, charset ${font.charset}${axisSummary}) -> Fallback: ${fallback.name}`,
-        `Overrides: size-adjust ${overrides.sizeAdjustPercent} | ascent ${overrides.ascentOverridePercent} | descent ${overrides.descentOverridePercent} | line-gap ${overrides.lineGapOverridePercent}`,
-        `CLS: ${cls.summary}`,
-        `Preload: ${output.preloadHtml}`,
-        '',
-      ].join('\n'),
-    );
-  } else {
-    process.stdout.write(payload);
-    if (!values.json && process.stderr.isTTY) {
-      const { overrides, fallback, cls } = output.calculation;
+    if (typeof values['preload-out'] === 'string') {
+      const preloadPath = path.resolve(process.cwd(), values['preload-out']);
+      writeTextFile(preloadPath, `${batchOutput.preloadHtml}\n`);
+    }
+
+    if (typeof values.out === 'string') {
+      const outPath = path.resolve(process.cwd(), values.out);
+      writeTextFile(outPath, payload);
+      const familyNames = batchOutput.families
+        .map((f) => `${f.fontFamily} (${f.variants.length})`)
+        .join(', ');
       process.stderr.write(
         [
-          '',
-          `# Tipo Summary: ${font.family} (${font.format.toUpperCase()}, charset ${font.charset}${axisSummary}) -> ${fallback.name}`,
-          `# Overrides: size-adjust ${overrides.sizeAdjustPercent}, ascent ${overrides.ascentOverridePercent}, descent ${overrides.descentOverridePercent}, line-gap ${overrides.lineGapOverridePercent}`,
-          `# ${cls.summary}`,
-          `# Preload: ${output.preloadHtml}`,
+          `Wrote batch ${values.json ? 'JSON' : batchOutput.format.toUpperCase()} to ${outPath}`,
+          `Families (${batchOutput.families.length}): ${familyNames}`,
+          `Total font files: ${batchOutput.totalFonts}`,
+          ...(typeof values['preload-out'] === 'string'
+            ? [`Wrote preload manifest to ${path.resolve(process.cwd(), values['preload-out'])}`]
+            : []),
           '',
         ].join('\n'),
       );
+    } else {
+      process.stdout.write(payload);
+    }
+  } else {
+    const resolvedPath = resolvedFiles[0];
+    if (!resolvedPath) {
+      fail('No font file provided.');
+    }
+
+    /** @type {Buffer} */
+    let rawBuffer;
+    try {
+      rawBuffer = fs.readFileSync(resolvedPath);
+    } catch (err) {
+      fail(`Unable to read "${resolvedPath}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    const font = analyzeFontBuffer(rawBuffer, { charset });
+    const defaultSrc =
+      typeof values.src === 'string' ? values.src : `/fonts/${path.basename(resolvedPath)}`;
+
+    const output = generateFallbackCss(font, {
+      fontFamily: typeof values.name === 'string' ? values.name : undefined,
+      fallback: typeof values.fallback === 'string' ? values.fallback : undefined,
+      src: defaultSrc,
+      format,
+      fontWeight: typeof values.weight === 'string' ? values.weight : undefined,
+      fontStyle,
+      fontDisplay,
+      includeComments,
+    });
+
+    const payload = values.json
+      ? `${JSON.stringify(output, null, 2)}\n`
+      : `${output.css}\n`;
+
+    if (typeof values['preload-out'] === 'string') {
+      const preloadPath = path.resolve(process.cwd(), values['preload-out']);
+      writeTextFile(preloadPath, `${output.preloadHtml}\n`);
+    }
+
+    const axisSummary =
+      font.variable?.isVariable && font.variable.axes.length > 0
+        ? ` | Axes: ${font.variable.axes.map((a) => `${a.tag} ${a.minValue}..${a.maxValue}`).join(', ')}`
+        : '';
+
+    const fallbackSummary = output.fallbackCalculations
+      .map((c) => c.fallback.name)
+      .join(' -> ');
+
+    if (typeof values.out === 'string') {
+      const outPath = path.resolve(process.cwd(), values.out);
+      writeTextFile(outPath, payload);
+      const { overrides, cls, audit } = output.calculation;
+      process.stderr.write(
+        [
+          `Wrote ${values.json ? 'JSON' : output.format.toUpperCase()} to ${outPath}`,
+          `Font: ${font.family} (${font.format.toUpperCase()}, UPM ${font.unitsPerEm}, charset ${font.charset}${axisSummary}) -> Fallback: ${fallbackSummary}`,
+          `Overrides: size-adjust ${overrides.sizeAdjustPercent} | ascent ${overrides.ascentOverridePercent} | descent ${overrides.descentOverridePercent} | line-gap ${overrides.lineGapOverridePercent}`,
+          `Audit: ${audit.rating.toUpperCase()}${audit.warnings.length > 0 ? ` (${audit.warnings.length} warning${audit.warnings.length === 1 ? '' : 's'})` : ''}`,
+          `CLS: ${cls.summary}`,
+          `Preload: ${output.preloadHtml}`,
+          ...(typeof values['preload-out'] === 'string'
+            ? [`Wrote preload manifest to ${path.resolve(process.cwd(), values['preload-out'])}`]
+            : []),
+          '',
+        ].join('\n'),
+      );
+    } else {
+      process.stdout.write(payload);
+      if (!values.json && process.stderr.isTTY) {
+        const { overrides, cls, audit } = output.calculation;
+        process.stderr.write(
+          [
+            '',
+            `# Tipo Summary: ${font.family} (${font.format.toUpperCase()}, charset ${font.charset}${axisSummary}) -> ${fallbackSummary}`,
+            `# Overrides: size-adjust ${overrides.sizeAdjustPercent}, ascent ${overrides.ascentOverridePercent}, descent ${overrides.descentOverridePercent}, line-gap ${overrides.lineGapOverridePercent}`,
+            `# Audit: ${audit.rating.toUpperCase()}${audit.warnings.length > 0 ? ` — ${audit.warnings[0]}` : ''}`,
+            `# ${cls.summary}`,
+            `# Preload: ${output.preloadHtml}`,
+            '',
+          ].join('\n'),
+        );
+      }
     }
   }
 } catch (err) {

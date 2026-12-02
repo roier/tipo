@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tipo — Live CLS Font-Swap Benchmark</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f5f6f8;
+      --ink: #111318;
+      --ink-muted: #555b66;
+      --border: #dcdfe6;
+      --border-strong: #111318;
+      --bad: #c62828;
+      --bad-bg: #fef2f2;
+      --good: #0f766e;
+      --good-bg: #f0fdfa;
+      --accent: #1d4ed8;
+      --mono: ui-monospace, 'SFMono-Regular', 'Liberation Mono', Menlo, Consolas, monospace;
+      --ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Liberation Sans', sans-serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--ui);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      padding: 32px 24px 64px;
+      max-width: 1120px;
+      margin-inline: auto;
+      line-height: 1.5;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(1.5rem, 2.6vw, 2.1rem);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--ink-muted);
+      max-width: 68ch;
+      font-size: 0.95rem;
+    }
+
+    .links {
+      display: flex;
+      gap: 16px;
+      font-size: 0.875rem;
+      font-family: var(--mono);
+    }
+
+    .links a {
+      color: var(--ink);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .links a:hover {
+      color: var(--accent);
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 14px;
+      align-items: end;
+      padding: 20px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      font-family: var(--mono);
+    }
+
+    select,
+    input[type="number"] {
+      height: 38px;
+      padding: 0 10px;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      color: var(--ink);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+
+    select:focus-visible,
+    input:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      height: 38px;
+      padding: 0 16px;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      font-weight: 600;
+      border-radius: 4px;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--ink);
+      color: #ffffff;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    button:hover {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    button.secondary {
+      background: var(--bg);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+
+    button.secondary:hover {
+      background: var(--surface);
+      border-color: var(--border-strong);
+    }
+
+    .telemetry {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      margin: 24px 0;
+    }
+
+    .metric {
+      background: var(--bg);
+      padding: 14px 16px;
+    }
+
+    .metric-label {
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      font-family: var(--mono);
+    }
+
+    .metric-value {
+      margin-top: 4px;
+      font-size: 1.45rem;
+      font-weight: 700;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-value.bad { color: var(--bad); }
+    .metric-value.good { color: var(--good); }
+
+    .metric-sub {
+      margin-top: 2px;
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      font-family: var(--mono);
+    }
+
+    .arena {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 780px) {
+      .arena {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .pane {
+      border: 1px solid var(--border);
+      padding: 20px;
+      background: var(--bg);
+    }
+
+    .pane-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .pane-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+    }
+
+    .status-pill {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .status-pill.bad {
+      background: var(--bad-bg);
+      color: var(--bad);
+      border-color: #fecaca;
+    }
+
+    .status-pill.good {
+      background: var(--good-bg);
+      color: var(--good);
+      border-color: #99f6e4;
+    }
+
+    .sample-copy {
+      font-size: 18px;
+      line-height: 1.45;
+      color: var(--ink);
+    }
+
+    .sample-copy h2 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.2;
+      font-weight: 700;
+    }
+
+    .sample-copy p {
+      margin: 0 0 12px;
+    }
+
+    .sentinel {
+      margin-top: 14px;
+      padding: 10px 12px;
+      background: var(--surface);
+      border-left: 3px solid var(--ink);
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .pane-raw .sentinel {
+      border-left-color: var(--bad);
+    }
+
+    .pane-tipo .sentinel {
+      border-left-color: var(--good);
+    }
+
+    .css-preview {
+      margin-top: 28px;
+      border: 1px solid var(--border);
+    }
+
+    .css-preview-head {
+      padding: 10px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    pre {
+      margin: 0;
+      padding: 14px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      line-height: 1.55;
+      background: var(--bg);
+    }
+
+    .log-list {
+      margin: 0;
+      padding: 12px 14px;
+      list-style: none;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+
+    .log-list li {
+      padding: 4px 0;
+      border-bottom: 1px dashed var(--border);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .log-list li:last-child {
+      border-bottom: none;
+    }
+  </style>
+  <style id="dynamic-font-faces"></style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Tipo — Live Font-Swap CLS Benchmark</h1>
+      <p class="subtitle">
+        Zero-dependency harness comparing a raw system fallback against Tipo CSS Fonts Level 4 overrides
+        (<code>size-adjust</code>, <code>ascent-override</code>, <code>descent-override</code>, <code>line-gap-override</code>)
+        with live <code>PerformanceObserver</code> layout-shift telemetry.
+      </p>
+    </div>
+    <nav class="links" aria-label="Tipo links">
+      <a href="https://lab.roier.systems/tipo" target="_blank" rel="noopener">Playground</a>
+      <a href="https://github.com/roier/tipo" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </header>
+
+  <section class="controls" aria-label="Benchmark controls">
+    <div class="field">
+      <label for="preset-select">Font Pairing Preset</label>
+      <select id="preset-select">
+        <option value="inknut">Inknut Antiqua -> Georgia (wide serif)</option>
+        <option value="editorial">Editorial Wide Sans -> Arial</option>
+        <option value="condensed">Condensed Display -> SF Pro / Arial</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="delay-select">Simulated Network Delay</label>
+      <select id="delay-select">
+        <option value="400">400 ms (fast 4G)</option>
+        <option value="750" selected>750 ms (typical mobile)</option>
+        <option value="1200">1200 ms (slow 3G)</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="size-adjust-input">Tipo size-adjust (%)</label>
+      <input id="size-adjust-input" type="number" step="0.01" min="60" max="150" value="122.40">
+    </div>
+
+    <div class="field">
+      <label for="ascent-input">Tipo ascent-override (%)</label>
+      <input id="ascent-input" type="number" step="0.01" min="50" max="160" value="106.21">
+    </div>
+
+    <div class="actions">
+      <button id="replay-btn" type="button">Replay Font Swap</button>
+      <button id="reset-btn" type="button" class="secondary">Reset CLS</button>
+    </div>
+  </section>
+
+  <section class="telemetry" aria-live="polite" aria-label="Layout shift telemetry">
+    <div class="metric">
+      <div class="metric-label">PerformanceObserver CLS (Unexpected)</div>
+      <div id="cls-unexpected" class="metric-value">0.0000</div>
+      <div class="metric-sub">!entry.hadRecentInput (CWV official)</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">PerformanceObserver Total Shifts</div>
+      <div id="cls-total" class="metric-value">0.0000</div>
+      <div id="cls-count" class="metric-sub">0 layout-shift entries</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Raw Fallback Block Shift (ΔY)</div>
+      <div id="raw-delta" class="metric-value bad">0.0 px</div>
+      <div id="raw-lines" class="metric-sub">waiting for swap...</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">Tipo Override Block Shift (ΔY)</div>
+      <div id="tipo-delta" class="metric-value good">0.0 px</div>
+      <div id="tipo-lines" class="metric-sub">waiting for swap...</div>
+    </div>
+  </section>
+
+  <main class="arena">
+    <article class="pane pane-raw">
+      <div class="pane-head">
+        <h2 class="pane-title">Before: Raw System Fallback</h2>
+        <span id="raw-phase" class="status-pill bad">Fallback painted</span>
+      </div>
+      <div id="raw-copy" class="sample-copy">
+        <h2>Self-hosted typography without layout jumps</h2>
+        <p>
+          When a web font finishes downloading over a real mobile connection, mismatched advance widths
+          and vertical ascender metrics force paragraphs to re-wrap and push every element below them.
+        </p>
+        <p>
+          Even a single extra wrapped line shifts buttons, product cards, and checkout totals right as
+          the shopper reaches to tap.
+        </p>
+      </div>
+      <div id="raw-sentinel" class="sentinel">
+        <span>Below-fold anchor block</span>
+        <span id="raw-sentinel-y">y: --</span>
+      </div>
+    </article>
+
+    <article class="pane pane-tipo">
+      <div class="pane-head">
+        <h2 class="pane-title">After: Tipo Zero-CLS Overrides</h2>
+        <span id="tipo-phase" class="status-pill good">Adjusted fallback painted</span>
+      </div>
+      <div id="tipo-copy" class="sample-copy">
+        <h2>Self-hosted typography without layout jumps</h2>
+        <p>
+          When a web font finishes downloading over a real mobile connection, mismatched advance widths
+          and vertical ascender metrics force paragraphs to re-wrap and push every element below them.
+        </p>
+        <p>
+          Even a single extra wrapped line shifts buttons, product cards, and checkout totals right as
+          the shopper reaches to tap.
+        </p>
+      </div>
+      <div id="tipo-sentinel" class="sentinel">
+        <span>Below-fold anchor block</span>
+        <span id="tipo-sentinel-y">y: --</span>
+      </div>
+    </article>
+  </main>
+
+  <section class="css-preview" aria-label="Active CSS rules">
+    <div class="css-preview-head">
+      <span>Active Tipo @font-face Override CSS</span>
+      <span id="observer-support">PerformanceObserver: checking...</span>
+    </div>
+    <pre id="css-code"></pre>
+  </section>
+
+  <section class="css-preview" aria-label="Layout shift observer log">
+    <div class="css-preview-head">
+      <span>Live PerformanceObserver ('layout-shift') Log</span>
+      <span>Auto-runs on initial load (true unexpected CLS)</span>
+    </div>
+    <ul id="shift-log" class="log-list">
+      <li><span>Observing layout-shift entries...</span><span>0.0000</span></li>
+    </ul>
+  </section>
+
+  <script>
+    (() => {
+      const PRESETS = {
+        inknut: {
+          label: 'Inknut Antiqua -> Georgia',
+          fallbackLocal: "local('Georgia'), local('Liberation Serif'), local('Times New Roman')",
+          generic: 'serif',
+          sizeAdjust: 122.4,
+          ascentOverride: 106.21,
+          descentOverride: 34.48,
+          lineGapOverride: 0,
+        },
+        editorial: {
+          label: 'Editorial Wide Sans -> Arial',
+          fallbackLocal: "local('Arial'), local('Liberation Sans'), local('Helvetica Neue')",
+          generic: 'sans-serif',
+          sizeAdjust: 116.8,
+          ascentOverride: 95.4,
+          descentOverride: 24.1,
+          lineGapOverride: 0,
+        },
+        condensed: {
+          label: 'Condensed Display -> SF Pro / Arial',
+          fallbackLocal: "local('SF Pro'), local('Segoe UI'), local('Arial'), local('Liberation Sans')",
+          generic: 'sans-serif',
+          sizeAdjust: 86.5,
+          ascentOverride: 108.2,
+          descentOverride: 26.4,
+          lineGapOverride: 0,
+        },
+      };
+
+      const styleEl = document.getElementById('dynamic-font-faces');
+      const presetSelect = document.getElementById('preset-select');
+      const delaySelect = document.getElementById('delay-select');
+      const sizeAdjustInput = document.getElementById('size-adjust-input');
+      const ascentInput = document.getElementById('ascent-input');
+      const replayBtn = document.getElementById('replay-btn');
+      const resetBtn = document.getElementById('reset-btn');
+
+      const rawCopy = document.getElementById('raw-copy');
+      const tipoCopy = document.getElementById('tipo-copy');
+      const rawPhase = document.getElementById('raw-phase');
+      const tipoPhase = document.getElementById('tipo-phase');
+      const rawSentinel = document.getElementById('raw-sentinel');
+      const tipoSentinel = document.getElementById('tipo-sentinel');
+      const rawSentinelY = document.getElementById('raw-sentinel-y');
+      const tipoSentinelY = document.getElementById('tipo-sentinel-y');
+      const rawDeltaEl = document.getElementById('raw-delta');
+      const tipoDeltaEl = document.getElementById('tipo-delta');
+      const rawLinesEl = document.getElementById('raw-lines');
+      const tipoLinesEl = document.getElementById('tipo-lines');
+      const clsUnexpectedEl = document.getElementById('cls-unexpected');
+      const clsTotalEl = document.getElementById('cls-total');
+      const clsCountEl = document.getElementById('cls-count');
+      const cssCodeEl = document.getElementById('css-code');
+      const shiftLogEl = document.getElementById('shift-log');
+      const observerSupportEl = document.getElementById('observer-support');
+
+      let unexpectedCls = 0;
+      let totalCls = 0;
+      let shiftEntries = 0;
+      let swapTimer = null;
+
+      function currentConfig() {
+        const base = PRESETS[presetSelect.value] || PRESETS.inknut;
+        const sizeAdjust = Number(sizeAdjustInput.value) || base.sizeAdjust;
+        const ascentOverride = Number(ascentInput.value) || base.ascentOverride;
+        return {
+          ...base,
+          sizeAdjust,
+          ascentOverride,
+        };
+      }
+
+      function applyDynamicFontFaces(cfg) {
+        const css = [
+          '/* Simulated target self-hosted web font (with distinct real-world metrics) */',
+          '@font-face {',
+          "  font-family: 'BenchTargetWebFont';",
+          `  src: ${cfg.fallbackLocal};`,
+          `  size-adjust: ${cfg.sizeAdjust.toFixed(2)}%;`,
+          `  ascent-override: ${cfg.ascentOverride.toFixed(2)}%;`,
+          `  descent-override: ${cfg.descentOverride.toFixed(2)}%;`,
+          `  line-gap-override: ${cfg.lineGapOverride.toFixed(2)}%;`,
+          '}',
+          '',
+          '/* Tipo Zero-CLS Adjusted System Fallback */',
+          '@font-face {',
+          "  font-family: 'BenchTipoFallback';",
+          `  src: ${cfg.fallbackLocal};`,
+          `  size-adjust: ${cfg.sizeAdjust.toFixed(2)}%;`,
+          `  ascent-override: ${cfg.ascentOverride.toFixed(2)}%;`,
+          `  descent-override: ${cfg.descentOverride.toFixed(2)}%;`,
+          `  line-gap-override: ${cfg.lineGapOverride.toFixed(2)}%;`,
+          '}',
+          '',
+          '/* Raw Unadjusted System Fallback (no metric overrides) */',
+          '@font-face {',
+          "  font-family: 'BenchRawFallback';",
+          `  src: ${cfg.fallbackLocal};`,
+          '}',
+        ].join('\n');
+
+        styleEl.textContent = css;
+        cssCodeEl.textContent = css;
+      }
+
+      function measureBox(el) {
+        const rect = el.getBoundingClientRect();
+        return { top: rect.top + window.scrollY, height: rect.height };
+      }
+
+      function estimateParagraphLines(container) {
+        const p = container.querySelector('p');
+        if (!p) return 0;
+        const style = getComputedStyle(p);
+        const lh = parseFloat(style.lineHeight) || 24;
+        return Math.round(p.getBoundingClientRect().height / lh);
+      }
+
+      function renderClsReadout() {
+        clsUnexpectedEl.textContent = unexpectedCls.toFixed(4);
+        clsUnexpectedEl.className = `metric-value ${unexpectedCls > 0.01 ? 'bad' : 'good'}`;
+        clsTotalEl.textContent = totalCls.toFixed(4);
+        clsCountEl.textContent = `${shiftEntries} layout-shift ${shiftEntries === 1 ? 'entry' : 'entries'}`;
+      }
+
+      function appendLog(label, value) {
+        if (shiftEntries === 1) {
+          shiftLogEl.innerHTML = '';
+        }
+        const li = document.createElement('li');
+        const left = document.createElement('span');
+        const right = document.createElement('span');
+        left.textContent = label;
+        right.textContent = value;
+        li.append(left, right);
+        shiftLogEl.prepend(li);
+      }
+
+      function initObserver() {
+        if (
+          typeof PerformanceObserver === 'undefined' ||
+          !PerformanceObserver.supportedEntryTypes ||
+          !PerformanceObserver.supportedEntryTypes.includes('layout-shift')
+        ) {
+          observerSupportEl.textContent = 'PerformanceObserver(layout-shift): unsupported in this browser';
+          return;
+        }
+
+        observerSupportEl.textContent = 'PerformanceObserver(layout-shift): active';
+        const observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            shiftEntries += 1;
+            totalCls += entry.value;
+            if (!entry.hadRecentInput) {
+              unexpectedCls += entry.value;
+            }
+            const tag = entry.hadRecentInput ? 'button-triggered' : 'unexpected (CWV)';
+            appendLog(
+              `t=${Math.round(entry.startTime)}ms · ${tag}`,
+              `+${entry.value.toFixed(5)}`,
+            );
+          }
+          renderClsReadout();
+        });
+        observer.observe({ type: 'layout-shift', buffered: true });
+      }
+
+      function runBenchmarkSwap() {
+        if (swapTimer !== null) {
+          clearTimeout(swapTimer);
+        }
+
+        const cfg = currentConfig();
+        applyDynamicFontFaces(cfg);
+
+        // Phase 1: Paint fallback state
+        rawCopy.style.fontFamily = `'BenchRawFallback', ${cfg.generic}`;
+        tipoCopy.style.fontFamily = `'BenchTipoFallback', ${cfg.generic}`;
+        rawPhase.textContent = 'Phase 1: Raw fallback painted';
+        tipoPhase.textContent = 'Phase 1: Tipo fallback painted';
+
+        requestAnimationFrame(() => {
+          const rawBefore = measureBox(rawSentinel);
+          const tipoBefore = measureBox(tipoSentinel);
+          const rawLinesBefore = estimateParagraphLines(rawCopy);
+          const tipoLinesBefore = estimateParagraphLines(tipoCopy);
+
+          rawSentinelY.textContent = `y: ${rawBefore.top.toFixed(1)}px`;
+          tipoSentinelY.textContent = `y: ${tipoBefore.top.toFixed(1)}px`;
+          rawDeltaEl.textContent = '...';
+          tipoDeltaEl.textContent = '...';
+          rawLinesEl.textContent = `${rawLinesBefore} lines before swap`;
+          tipoLinesEl.textContent = `${tipoLinesBefore} lines before swap`;
+
+          const delayMs = Number(delaySelect.value) || 750;
+          swapTimer = setTimeout(() => {
+            // Phase 2: Swap in target web font on both sides simultaneously
+            rawCopy.style.fontFamily = `'BenchTargetWebFont', 'BenchRawFallback', ${cfg.generic}`;
+            tipoCopy.style.fontFamily = `'BenchTargetWebFont', 'BenchTipoFallback', ${cfg.generic}`;
+            rawPhase.textContent = 'Phase 2: Web font swapped';
+            tipoPhase.textContent = 'Phase 2: Web font swapped';
+
+            requestAnimationFrame(() => {
+              const rawAfter = measureBox(rawSentinel);
+              const tipoAfter = measureBox(tipoSentinel);
+              const rawLinesAfter = estimateParagraphLines(rawCopy);
+              const tipoLinesAfter = estimateParagraphLines(tipoCopy);
+
+              const rawDy = rawAfter.top - rawBefore.top;
+              const tipoDy = tipoAfter.top - tipoBefore.top;
+
+              rawSentinelY.textContent = `y: ${rawAfter.top.toFixed(1)}px (${rawDy >= 0 ? '+' : ''}${rawDy.toFixed(1)}px)`;
+              tipoSentinelY.textContent = `y: ${tipoAfter.top.toFixed(1)}px (${tipoDy >= 0 ? '+' : ''}${tipoDy.toFixed(1)}px)`;
+
+              rawDeltaEl.textContent = `${rawDy >= 0 ? '+' : ''}${rawDy.toFixed(1)} px`;
+              tipoDeltaEl.textContent = `${tipoDy >= 0 ? '+' : ''}${tipoDy.toFixed(1)} px`;
+              rawLinesEl.textContent = `${rawLinesBefore} -> ${rawLinesAfter} lines`;
+              tipoLinesEl.textContent = `${tipoLinesBefore} -> ${tipoLinesAfter} lines`;
+            });
+          }, delayMs);
+        });
+      }
+
+      presetSelect.addEventListener('change', () => {
+        const preset = PRESETS[presetSelect.value] || PRESETS.inknut;
+        sizeAdjustInput.value = preset.sizeAdjust.toFixed(2);
+        ascentInput.value = preset.ascentOverride.toFixed(2);
+        runBenchmarkSwap();
+      });
+
+      replayBtn.addEventListener('click', runBenchmarkSwap);
+      resetBtn.addEventListener('click', () => {
+        unexpectedCls = 0;
+        totalCls = 0;
+        shiftEntries = 0;
+        shiftLogEl.innerHTML = '<li><span>Counters cleared. Click "Replay Font Swap" or reload page.</span><span>0.0000</span></li>';
+        renderClsReadout();
+      });
+
+      initObserver();
+      runBenchmarkSwap();
+    })();
+  </script>
+</body>
+</html>

@@ -2,10 +2,12 @@ import { getFallbackAvgCharWidth, recommendFallback, resolveFallbackProfile } fr
 import {
   CharsetPreset,
   ClsEstimate,
+  FallbackAuditRating,
   FallbackCalculationResult,
   FallbackFontName,
   FallbackFontProfile,
   FallbackOverrides,
+  FallbackVisualAudit,
   MetricComparison,
   NormalizedFontMetrics,
   ParsedFontMetrics,
@@ -132,6 +134,101 @@ function estimateClsReduction(
   };
 }
 
+function buildVisualAudit(
+  font: ParsedFontMetrics,
+  fallback: FallbackFontProfile,
+  comparison: MetricComparison,
+  overrides: FallbackOverrides,
+): FallbackVisualAudit {
+  const { webFont, adjustedFallback, deltas } = comparison;
+
+  const xHeightRatio =
+    webFont.xHeight !== null && webFont.xHeight > 0 && adjustedFallback.xHeight !== null
+      ? roundTo(adjustedFallback.xHeight / webFont.xHeight, 4)
+      : null;
+
+  const capHeightRatio =
+    webFont.capHeight !== null && webFont.capHeight > 0 && adjustedFallback.capHeight !== null
+      ? roundTo(adjustedFallback.capHeight / webFont.capHeight, 4)
+      : null;
+
+  const ascentDeltaPercent = deltas.ascentBeforePercent;
+  const descentDeltaPercent = deltas.descentBeforePercent;
+  const weightedAdvanceDeltaPercent = deltas.widthBeforePercent;
+
+  const warnings: string[] = [];
+  const recommended = recommendFallback(font);
+  const suggestion =
+    recommended.name !== fallback.name
+      ? ` Consider switching to "${recommended.name}".`
+      : '';
+
+  if (font.category !== fallback.category) {
+    warnings.push(
+      `Category mismatch: "${font.family}" is ${font.category}, but fallback "${fallback.name}" is ${fallback.category}.${suggestion}`,
+    );
+  }
+
+  if (overrides.sizeAdjust < 0.8 || overrides.sizeAdjust > 1.25) {
+    warnings.push(
+      `Extreme size-adjust (${overrides.sizeAdjustPercent}): "${fallback.name}" raw advance width deviates by ${Math.abs(weightedAdvanceDeltaPercent).toFixed(1)}% from "${font.family}".${suggestion}`,
+    );
+  }
+
+  if (xHeightRatio !== null && Math.abs(xHeightRatio - 1) > 0.15) {
+    warnings.push(
+      `x-height ratio deviates after size-adjust (${xHeightRatio.toFixed(2)}x vs 1.00x target): lowercase optical size will visibly jump on font swap.${suggestion}`,
+    );
+  }
+
+  if (capHeightRatio !== null && Math.abs(capHeightRatio - 1) > 0.15) {
+    warnings.push(
+      `cap-height ratio deviates after size-adjust (${capHeightRatio.toFixed(2)}x vs 1.00x target): uppercase letter height will visibly shift on font swap.`,
+    );
+  }
+
+  if (Math.abs(ascentDeltaPercent) > 25 || Math.abs(descentDeltaPercent) > 35) {
+    warnings.push(
+      `Large vertical baseline delta (ascent ${ascentDeltaPercent >= 0 ? '+' : ''}${ascentDeltaPercent}%, descent ${descentDeltaPercent >= 0 ? '+' : ''}${descentDeltaPercent}%): browsers without ascent-override/descent-override support will experience vertical shift.`,
+    );
+  }
+
+  const sizeAdjustSpread = Math.abs(overrides.sizeAdjust - 1);
+  const xHeightSpread = xHeightRatio !== null ? Math.abs(xHeightRatio - 1) : 0;
+  const capHeightSpread = capHeightRatio !== null ? Math.abs(capHeightRatio - 1) : 0;
+
+  let rating: FallbackAuditRating;
+  if (
+    warnings.length > 0 ||
+    overrides.sizeAdjust < 0.82 ||
+    overrides.sizeAdjust > 1.22 ||
+    xHeightSpread > 0.15 ||
+    capHeightSpread > 0.15
+  ) {
+    rating = 'warn';
+  } else if (
+    sizeAdjustSpread <= 0.1 &&
+    xHeightSpread <= 0.08 &&
+    capHeightSpread <= 0.08 &&
+    Math.abs(ascentDeltaPercent) <= 15 &&
+    Math.abs(descentDeltaPercent) <= 20
+  ) {
+    rating = 'excellent';
+  } else {
+    rating = 'good';
+  }
+
+  return {
+    xHeightRatio,
+    capHeightRatio,
+    ascentDeltaPercent,
+    descentDeltaPercent,
+    weightedAdvanceDeltaPercent,
+    rating,
+    warnings,
+  };
+}
+
 /**
  * Computes exact CSS Font Loading Level 4 fallback descriptors (`size-adjust`,
  * `ascent-override`, `descent-override`, `line-gap-override`) following the
@@ -204,6 +301,7 @@ export function calculateFallbackMetrics(
   };
 
   const cls = estimateClsReduction(comparison, overrides);
+  const audit = buildVisualAudit(font, fb, comparison, overrides);
 
   return {
     charset,
@@ -212,5 +310,6 @@ export function calculateFallbackMetrics(
     overrides,
     comparison,
     cls,
+    audit,
   };
 }

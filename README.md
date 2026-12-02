@@ -3,6 +3,14 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/roier/tipo/actions/workflows/ci.yml"><img src="https://github.com/roier/tipo/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  &nbsp;
+  <a href="https://github.com/roier/tipo/releases"><img src="https://img.shields.io/github/v/release/roier/tipo?label=release" alt="Release" /></a>
+  &nbsp;
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+</p>
+
+<p align="center">
   <a href="https://lab.roier.systems/tipo"><strong>Live Interactive Playground</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="https://blog.roier.systems/tipo-zero-cls-self-hosted-fonts"><strong>How It Was Built (Engineering Story)</strong></a>
@@ -100,18 +108,50 @@ npx github:roier/tipo ./path/to/Font.woff2 \
 
 | Flag | Short | Description |
 | --- | --- | --- |
-| `--fallback <name>` | `-f` | System fallback profile (defaults to auto-recommended based on font category & width) |
+| `--dir <directory>` | `-d` | Scan a directory of `.ttf`/`.otf`/`.woff`/`.woff2` files and group weights/styles by family into one stylesheet |
+| `--fallback <list>` | `-f` | System fallback profile or comma-separated multi-OS cascade (e.g. `"SF Pro,Segoe UI,Arial"` or `Arial,"Helvetica Neue"`) |
 | `--name <family>` | `-n` | Override the primary `@font-face` `font-family` name |
 | `--src <url>` | `-s` | Font URL used in `@font-face` `src` and `<link rel="preload">` |
+| `--public-base <url>` | | Public URL prefix for auto-derived `src` in batch/`--dir` mode (default: `/fonts`) |
 | `--charset <preset>` | `-c` | Character frequency weighting preset: `en-es` (default), `latin-ext`, or `cjk` |
 | `--format <type>` | | Output format: `css` (default), `tailwind` (Tailwind CSS v4 `@theme`), or `panda` (Panda CSS `tokens.fonts`) |
 | `--weight <value>` | | Override CSS `font-weight` (defaults to `fvar` `wght` range `<min> <max>` for variable fonts or parsed `OS/2` weight) |
 | `--style <value>` | | Override CSS `font-style` (`normal`, `italic`, or `oblique`) |
 | `--display <value>` | | CSS `font-display` value (default: `swap`) |
 | `--out <file>` | `-o` | Write generated CSS, tokens, or JSON directly to disk |
-| `--json` | | Emit structured JSON with raw metrics, `fvar` axes, charset metadata, overrides, comparison deltas, CLS estimate, CSS, and preload tag |
+| `--preload-out <file>` | | Write HTML `<link rel="preload" as="font" ...>` manifest to disk |
+| `--json` | | Emit structured JSON with raw metrics, `fvar` axes, charset metadata, overrides, visual `audit` report, CLS estimate, CSS, and preload tag |
 | `--no-comments` | | Omit header metric comments from generated CSS |
 | `--help` | `-h` | Display CLI help |
+
+### Multi-OS Fallback Cascades & Batch Directory Grouping
+
+Generate per-OS adjusted `@font-face` fallbacks (`SF Pro` on macOS/iOS, `Segoe UI` on Windows, `Arial` / `Liberation Sans` / `Noto Sans` on Linux/Android) or scan an entire font directory in one command:
+
+```bash
+# Multi-OS adjusted fallback cascade
+npx github:roier/tipo ./fonts/BrandSans.woff2 \
+  --fallback "SF Pro,Segoe UI,Arial" \
+  --name "Brand Sans"
+
+# Batch directory grouping + HTML preload manifest
+npx github:roier/tipo --dir ./public/fonts \
+  --fallback "SF Pro,Segoe UI,Arial" \
+  --format tailwind \
+  --out ./styles/fonts.css \
+  --preload-out ./styles/font-preloads.html
+
+# Glob / multiple positional paths
+npx github:roier/tipo ./public/fonts/*.woff2 --out ./styles/fonts.css
+```
+
+### Visual Audit Report (`--json`)
+
+Every `calculateFallbackMetrics()` result and `--json` payload includes an `audit` object reporting exact per-metric error margins (`xHeightRatio`, `capHeightRatio`, `ascentDeltaPercent`, `descentDeltaPercent`, `weightedAdvanceDeltaPercent`), a visual fidelity `rating` (`'excellent' | 'good' | 'warn'`), and actionable `warnings` when a chosen fallback deviates excessively (category mismatch, extreme `size-adjust`, or optical x-height/cap-height skew).
+
+### Interactive CLS Swap Benchmark
+
+Open [`examples/cls-benchmark.html`](./examples/cls-benchmark.html) directly in any browser (zero build, zero external dependencies) to compare a raw system fallback against Tipo overrides side by side with live `PerformanceObserver` (`layout-shift`) telemetry.
 
 ---
 
@@ -211,12 +251,20 @@ import 'virtual:tipo-fonts.css';
 
 ---
 
-## Browser & JavaScript / TypeScript API
+## Browser CDN & JavaScript / TypeScript API
 
-Tipo's ESM bundle (`dist/index.mjs`) has **zero Node.js built-in imports** and runs identically in the browser (over `ArrayBuffer` / `Uint8Array`) and in Node.js.
+Tipo's ESM bundles (`dist/index.mjs` and minified CDN build `dist/tipo.min.js`) have **zero Node.js built-in imports** and run identically in the browser (over `ArrayBuffer` / `Uint8Array`) and in Node.js.
 
 ```bash
 npm install github:roier/tipo
+```
+
+Or import directly from jsDelivr with zero build step:
+
+```html
+<script type="module">
+  import { analyzeFontBuffer, generateFallbackCss } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.2.0/dist/tipo.min.js';
+</script>
 ```
 
 ### Browser Drag-and-Drop Example
@@ -229,7 +277,7 @@ async function handleFontUpload(file: File) {
   const metrics = analyzeFontBuffer(buffer, { charset: 'en-es' });
 
   const result = generateFallbackCss(metrics, {
-    fallback: 'Arial', // optional — omit to auto-recommend
+    fallback: ['SF Pro', 'Segoe UI', 'Arial'], // single name, comma list, array, or omit for auto
     format: 'css',     // 'css' | 'tailwind' | 'panda'
     src: `/fonts/${file.name}`,
   });
@@ -237,6 +285,7 @@ async function handleFontUpload(file: File) {
   console.log(result.css);
   console.log(result.preloadHtml);
   console.log(result.calculation.overrides);
+  console.log(result.calculation.audit); // { xHeightRatio, capHeightRatio, rating, warnings }
   console.log(result.calculation.cls);
   console.log(metrics.variable); // { isVariable, axes, weightRange }
 }
@@ -280,6 +329,10 @@ console.log(output.fontFamilyStack);
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | `Arial` | sans-serif | 2048 | 1854 | -434 | 67 | Windows, macOS, iOS, Linux |
 | `Helvetica Neue` | sans-serif | 1000 | 952 | -213 | 28 | macOS, iOS |
+| `SF Pro` *(aliases: `system-ui`, `-apple-system`, `San Francisco`)* | sans-serif | 2048 | 1980 | -432 | 0 | macOS, iOS, iPadOS |
+| `Segoe UI` | sans-serif | 2048 | 2210 | -514 | 0 | Windows |
+| `Liberation Sans` | sans-serif | 2048 | 1854 | -434 | 67 | Linux, ChromeOS |
+| `Noto Sans` | sans-serif | 1000 | 1069 | -293 | 0 | Linux, Android, ChromeOS |
 | `Times New Roman` | serif | 2048 | 1825 | -443 | 87 | Windows, macOS, iOS, Linux |
 | `Georgia` | serif | 2048 | 1878 | -449 | 0 | Windows, macOS, iOS |
 | `Roboto` | sans-serif | 2048 | 1900 | -500 | 0 | Android, ChromeOS, Linux |
