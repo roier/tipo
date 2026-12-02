@@ -13,7 +13,7 @@ const VERSION = '1.0.0';
 
 const HELP_TEXT = `
 Tipo v${VERSION} — Zero-CLS Self-Hosted Font Fallback CSS Generator
-https://roier.dev/lab#tipo
+https://lab.roier.systems/tipo
 
 Usage:
   tipo <font-file> [options]

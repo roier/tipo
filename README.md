@@ -3,11 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="https://roier.dev/lab/tipo"><strong>Live Interactive Playground</strong></a>
+  <a href="https://lab.roier.systems/tipo"><strong>Live Interactive Playground</strong></a>
   &nbsp;&middot;&nbsp;
-  <a href="https://roier.dev/blog/tipo-zero-cls-self-hosted-fonts"><strong>How It Was Built (Engineering Story)</strong></a>
+  <a href="https://blog.roier.systems/tipo-zero-cls-self-hosted-fonts"><strong>How It Was Built (Engineering Story)</strong></a>
   &nbsp;&middot;&nbsp;
-  <a href="https://roier.dev/lab"><strong>Full Roier Lab Suite</strong></a>
+  <a href="https://lab.roier.systems"><strong>Full Roier Lab Suite</strong></a>
 </p>
 
 <h1 align="center">Tipo</h1>
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  Drop a font file in the browser at <a href="https://roier.dev/lab/tipo"><strong>roier.dev/lab/tipo</strong></a> or read the engineering deep dive: <a href="https://roier.dev/blog/tipo-zero-cls-self-hosted-fonts"><strong>How Tipo Was Built</strong></a>.
+  Drop a font file in the browser at <a href="https://lab.roier.systems/tipo"><strong>lab.roier.systems/tipo</strong></a> or read the engineering deep dive: <a href="https://blog.roier.systems/tipo-zero-cls-self-hosted-fonts"><strong>How Tipo Was Built</strong></a>.
 </p>
 
 ---
@@ -198,18 +198,18 @@ npm test
 
 ---
 
-## Part of [Roier Lab](https://roier.dev/lab)
+## Part of [Roier Lab](https://lab.roier.systems)
 
-Explore the sibling open-source tools in the **[Roier Lab Suite](https://roier.dev/lab)**:
+Explore the sibling open-source tools in the **[Roier Lab Suite](https://lab.roier.systems)**:
 
 | Tool | What It Does | Live Demo | GitHub |
 | :--- | :--- | :--- | :--- |
-| **Tono** | Tactile Web Audio micro-sound UI kit — 1-line CDN + HTML attributes, 0 KB assets | [roier.dev/lab/tono](https://roier.dev/lab/tono) | [roier/tono](https://github.com/roier/tono) |
-| **Faro** | Strips legacy JS polyfills from Cloudflare Web Analytics beacon for 100/100 Lighthouse | [roier.dev/lab/faro](https://roier.dev/lab/faro) | [roier/faro](https://github.com/roier/faro) |
-| **Axon** | Declarative YAML/JSON interactive isometric architecture diagrams for React | [roier.dev/lab/axon](https://roier.dev/lab/axon) | [roier/axon](https://github.com/roier/axon) |
+| **Tono** | Tactile Web Audio micro-sound UI kit — 1-line CDN + HTML attributes, 0 KB assets | [lab.roier.systems/tono](https://lab.roier.systems/tono) | [roier/tono](https://github.com/roier/tono) |
+| **Faro** | Strips legacy JS polyfills from Cloudflare Web Analytics beacon for 100/100 Lighthouse | [lab.roier.systems/faro](https://lab.roier.systems/faro) | [roier/faro](https://github.com/roier/faro) |
+| **Axon** | Declarative YAML/JSON interactive isometric architecture diagrams for React | [lab.roier.systems/axon](https://lab.roier.systems/axon) | [roier/axon](https://github.com/roier/axon) |
 
 ## Interactive Lab & License
 
-- **Live Browser Tool**: [roier.dev/lab/tipo](https://roier.dev/lab/tipo)
-- **Engineering Story**: [How Tipo Was Built](https://roier.dev/blog/tipo-zero-cls-self-hosted-fonts)
-- **License**: [MIT](./LICENSE) &copy; 2026 [Roier](https://roier.dev/lab/tipo)
+- **Live Browser Tool**: [lab.roier.systems/tipo](https://lab.roier.systems/tipo)
+- **Engineering Story**: [How Tipo Was Built](https://blog.roier.systems/tipo-zero-cls-self-hosted-fonts)
+- **License**: [MIT](./LICENSE) &copy; 2026 [Roier](https://lab.roier.systems/tipo)
