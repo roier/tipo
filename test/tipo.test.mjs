@@ -1,0 +1,388 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
+
+import {
+  calculateFallbackMetrics,
+  detectFontFormat,
+  FALLBACK_FONT_NAMES,
+  FALLBACK_FONTS,
+  generateFallbackCss,
+  parseFont,
+  recommendFallback,
+  resolveFallbackProfile,
+  TipoError,
+} from '../dist/index.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+const cliPath = path.join(rootDir, 'bin/tipo.mjs');
+
+const LIBERATION_SANS = '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf';
+const LIBERATION_SERIF = '/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf';
+const LIBERATION_MONO = '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf';
+const MEZCALMUR_FONTS_DIR = '/workspaces/mezcalmur-shop/public/fonts';
+const BUENDIA_FONTS_DIR = '/workspaces/buendia-records-shop/public/fonts';
+const XINU_FONTS_DIR = '/workspaces/xinu/xinu-h2/public/fonts';
+
+/**
+ * Wraps a real SFNT (.ttf/.otf) binary into a spec-compliant WOFF 1.0 (.woff) buffer
+ * with zlib-compressed tables so we can verify WOFF 1.0 parsing end-to-end against real fonts.
+ */
+function convertSfntToWoff1(sfntBytes) {
+  const view = new DataView(sfntBytes.buffer, sfntBytes.byteOffset, sfntBytes.byteLength);
+  const flavor = view.getUint32(0, false);
+  const numTables = view.getUint16(4, false);
+
+  const tables = [];
+  for (let i = 0; i < numTables; i += 1) {
+    const recOffset = 12 + i * 16;
+    const tag = sfntBytes.subarray(recOffset, recOffset + 4);
+    const checksum = view.getUint32(recOffset + 4, false);
+    const offset = view.getUint32(recOffset + 8, false);
+    const origLength = view.getUint32(recOffset + 12, false);
+    const raw = sfntBytes.subarray(offset, offset + origLength);
+    const compressed = new Uint8Array(deflateSync(raw));
+    const useCompressed = compressed.byteLength < origLength;
+    const payload = useCompressed ? compressed : raw;
+    tables.push({ tag, checksum, origLength, payload });
+  }
+
+  const headerSize = 44;
+  const dirSize = numTables * 20;
+  let dataOffset = headerSize + dirSize;
+  const paddedEntries = tables.map((t) => {
+    const entryOffset = dataOffset;
+    const paddedLen = (t.payload.byteLength + 3) & ~3;
+    dataOffset += paddedLen;
+    return { ...t, offset: entryOffset, paddedLen };
+  });
+
+  const totalLength = dataOffset;
+  const out = new Uint8Array(totalLength);
+  const outView = new DataView(out.buffer);
+
+  // WOFF 1.0 header
+  out.set([0x77, 0x4f, 0x46, 0x46], 0); // 'wOFF'
+  outView.setUint32(4, flavor, false);
+  outView.setUint32(8, totalLength, false);
+  outView.setUint16(12, numTables, false);
+  outView.setUint16(14, 0, false); // reserved
+  outView.setUint32(16, sfntBytes.byteLength, false);
+  outView.setUint16(20, 1, false);
+  outView.setUint16(22, 0, false);
+
+  // Table directory & payloads
+  paddedEntries.forEach((entry, idx) => {
+    const dirPos = headerSize + idx * 20;
+    out.set(entry.tag, dirPos);
+    outView.setUint32(dirPos + 4, entry.offset, false);
+    outView.setUint32(dirPos + 8, entry.payload.byteLength, false);
+    outView.setUint32(dirPos + 12, entry.origLength, false);
+    outView.setUint32(dirPos + 16, entry.checksum, false);
+    out.set(entry.payload, entry.offset);
+  });
+
+  return out;
+}
+
+function toPureArrayBuffer(nodeBuffer) {
+  return nodeBuffer.buffer.slice(nodeBuffer.byteOffset, nodeBuffer.byteOffset + nodeBuffer.byteLength);
+}
+
+describe('Tipo — format detection & error handling', () => {
+  it('rejects empty or too-short input with TipoError(EMPTY_INPUT)', () => {
+    assert.throws(
+      () => parseFont(new ArrayBuffer(0)),
+      (err) => err instanceof TipoError && err.code === 'EMPTY_INPUT',
+    );
+    assert.throws(
+      () => detectFontFormat(new Uint8Array([1, 2, 3])),
+      (err) => err instanceof TipoError && err.code === 'EMPTY_INPUT',
+    );
+  });
+
+  it('rejects non-font binaries with TipoError(UNSUPPORTED_FORMAT)', () => {
+    const htmlBytes = new TextEncoder().encode('<!DOCTYPE html><html></html>');
+    assert.throws(
+      () => parseFont(htmlBytes),
+      (err) => err instanceof TipoError && err.code === 'UNSUPPORTED_FORMAT',
+    );
+  });
+
+  it('rejects truncated WOFF1 and WOFF2 headers cleanly', () => {
+    const badWoff1 = new Uint8Array(20);
+    badWoff1.set([0x77, 0x4f, 0x46, 0x46], 0); // 'wOFF'
+    assert.throws(
+      () => parseFont(badWoff1),
+      (err) => err instanceof TipoError && err.code === 'CORRUPT_HEADER',
+    );
+
+    const badWoff2 = new Uint8Array(24);
+    badWoff2.set([0x77, 0x4f, 0x46, 0x32], 0); // 'wOF2'
+    assert.throws(
+      () => parseFont(badWoff2),
+      (err) => err instanceof TipoError && err.code === 'CORRUPT_HEADER',
+    );
+  });
+
+  it('rejects unknown fallback font names with TipoError(UNKNOWN_FALLBACK)', () => {
+    assert.throws(
+      () => resolveFallbackProfile('Comic Papyrus Sans'),
+      (err) => err instanceof TipoError && err.code === 'UNKNOWN_FALLBACK',
+    );
+  });
+});
+
+describe('Tipo — real TTF, WOFF 1.0, OTF, and WOFF 2.0 metric extraction', () => {
+  it('extracts exact metrics from Liberation Sans (.ttf) and matches Arial ~100% size-adjust', () => {
+    assert.ok(fs.existsSync(LIBERATION_SANS), 'Expected system LiberationSans-Regular.ttf');
+    const arrayBuffer = toPureArrayBuffer(fs.readFileSync(LIBERATION_SANS));
+    const parsed = parseFont(arrayBuffer);
+
+    assert.equal(parsed.format, 'ttf');
+    assert.equal(parsed.family, 'Liberation Sans');
+    assert.equal(parsed.unitsPerEm, 2048);
+    assert.equal(parsed.ascent, 1854);
+    assert.equal(parsed.descent, -434);
+    assert.equal(parsed.lineGap, 67);
+    assert.equal(parsed.category, 'sans-serif');
+    assert.equal(parsed.isMonospace, false);
+    assert.equal(parsed.charWidthSample.method, 'cmap-hmtx-en-es');
+    assert.ok(parsed.charWidthSample.coverage > 0.99);
+
+    const calc = calculateFallbackMetrics(parsed, 'Arial');
+    assert.ok(
+      Math.abs(calc.overrides.sizeAdjust - 1) < 0.005,
+      `Expected Liberation Sans vs Arial sizeAdjust ≈ 1.00, got ${calc.overrides.sizeAdjust}`,
+    );
+    assert.equal(calc.comparison.deltas.lineHeightAfterPercent, 0);
+    assert.equal(calc.comparison.deltas.widthAfterPercent, 0);
+  });
+
+  it('extracts exact metrics from Liberation Serif (.ttf) and Liberation Mono (.ttf)', () => {
+    const serif = parseFont(toPureArrayBuffer(fs.readFileSync(LIBERATION_SERIF)));
+    assert.equal(serif.category, 'serif');
+    const serifCalc = calculateFallbackMetrics(serif, 'Times New Roman');
+    assert.ok(Math.abs(serifCalc.overrides.sizeAdjust - 1) < 0.005);
+
+    const mono = parseFont(toPureArrayBuffer(fs.readFileSync(LIBERATION_MONO)));
+    assert.equal(mono.isMonospace, true);
+    assert.equal(mono.category, 'monospace');
+    assert.equal(recommendFallback(mono).name, 'Courier New');
+    const monoCalc = calculateFallbackMetrics(mono, 'Courier New');
+    assert.ok(Math.abs(monoCalc.overrides.sizeAdjust - 1) < 0.005);
+  });
+
+  it('parses WOFF 1.0 (.woff) with zlib decompression identically to its source .ttf', () => {
+    const ttfBytes = new Uint8Array(fs.readFileSync(LIBERATION_SANS));
+    const woff1Bytes = convertSfntToWoff1(ttfBytes);
+
+    assert.equal(detectFontFormat(woff1Bytes), 'woff');
+    const fromTtf = parseFont(ttfBytes);
+    const fromWoff1 = parseFont(woff1Bytes);
+
+    assert.equal(fromWoff1.format, 'woff');
+    assert.equal(fromWoff1.family, fromTtf.family);
+    assert.equal(fromWoff1.unitsPerEm, fromTtf.unitsPerEm);
+    assert.equal(fromWoff1.ascent, fromTtf.ascent);
+    assert.equal(fromWoff1.descent, fromTtf.descent);
+    assert.equal(fromWoff1.lineGap, fromTtf.lineGap);
+    assert.equal(fromWoff1.weightedAvgCharWidth, fromTtf.weightedAvgCharWidth);
+    assert.equal(fromWoff1.capHeight, fromTtf.capHeight);
+    assert.equal(fromWoff1.xHeight, fromTtf.xHeight);
+  });
+
+  it('parses real .otf and .woff2 of the same font with identical layout metrics', () => {
+    const otfPath = path.join(BUENDIA_FONTS_DIR, 'AGaramondPro-BoldItalic.otf');
+    const woff2Path = path.join(BUENDIA_FONTS_DIR, 'AGaramondPro-BoldItalic.woff2');
+    if (!fs.existsSync(otfPath) || !fs.existsSync(woff2Path)) return;
+
+    const fromOtf = parseFont(toPureArrayBuffer(fs.readFileSync(otfPath)));
+    const fromWoff2 = parseFont(toPureArrayBuffer(fs.readFileSync(woff2Path)));
+
+    assert.equal(fromOtf.format, 'otf');
+    assert.equal(fromWoff2.format, 'woff2');
+    assert.equal(fromWoff2.unitsPerEm, fromOtf.unitsPerEm);
+    assert.equal(fromWoff2.ascent, fromOtf.ascent);
+    assert.equal(fromWoff2.descent, fromOtf.descent);
+    assert.equal(fromWoff2.lineGap, fromOtf.lineGap);
+    assert.equal(fromWoff2.weightedAvgCharWidth, fromOtf.weightedAvgCharWidth);
+    assert.equal(fromWoff2.weight, fromOtf.weight);
+    assert.equal(fromWoff2.style, 'italic');
+
+    const otfCalc = calculateFallbackMetrics(fromOtf, 'Georgia');
+    const woff2Calc = calculateFallbackMetrics(fromWoff2, 'Georgia');
+    assert.equal(woff2Calc.overrides.sizeAdjustPercent, otfCalc.overrides.sizeAdjustPercent);
+    assert.equal(woff2Calc.overrides.ascentOverridePercent, otfCalc.overrides.ascentOverridePercent);
+    assert.equal(woff2Calc.overrides.descentOverridePercent, otfCalc.overrides.descentOverridePercent);
+    assert.equal(woff2Calc.overrides.lineGapOverridePercent, otfCalc.overrides.lineGapOverridePercent);
+  });
+
+  it('parses all real production .woff2 fonts from mezcalmur-shop with valid 70%–135% size-adjust and CSS', () => {
+    assert.ok(fs.existsSync(MEZCALMUR_FONTS_DIR), 'Expected mezcalmur-shop fonts directory');
+    const fontFiles = fs
+      .readdirSync(MEZCALMUR_FONTS_DIR)
+      .filter((f) => f.endsWith('.woff2') && !f.includes('latin-ext'));
+    assert.ok(fontFiles.length >= 4, 'Expected at least 4 latin .woff2 files');
+
+    for (const file of fontFiles) {
+      const fullPath = path.join(MEZCALMUR_FONTS_DIR, file);
+      const parsed = parseFont(toPureArrayBuffer(fs.readFileSync(fullPath)));
+      assert.equal(parsed.format, 'woff2');
+      assert.ok(parsed.unitsPerEm >= 500);
+
+      const generated = generateFallbackCss(parsed, {
+        src: `/fonts/${file}`,
+      });
+      const { overrides, comparison, cls } = generated.calculation;
+      const pct = overrides.sizeAdjust * 100;
+
+      assert.ok(
+        pct >= 70 && pct <= 135,
+        `${file}: expected size-adjust in 70%–135%, got ${pct.toFixed(2)}%`,
+      );
+      assert.ok(
+        Math.abs(comparison.adjustedFallback.lineHeight - comparison.webFont.lineHeight) < 0.002,
+        `${file}: adjusted line-height must lock to web font line-height`,
+      );
+      assert.ok(
+        Math.abs(comparison.adjustedFallback.avgCharWidth - comparison.webFont.avgCharWidth) < 0.002,
+        `${file}: adjusted avgCharWidth must lock to web font avgCharWidth`,
+      );
+      assert.ok(cls.estimatedClsReductionPercent >= 50 && cls.estimatedClsReductionPercent <= 99.5);
+      assert.match(generated.css, /@font-face\s*\{/);
+      assert.match(generated.css, /font-display:\s*swap;/);
+      assert.match(generated.css, /size-adjust:\s*\d+\.\d{2}%;/);
+      assert.match(generated.css, /ascent-override:\s*\d+\.\d{2}%;/);
+      assert.match(generated.css, /descent-override:\s*\d+\.\d{2}%;/);
+      assert.match(generated.css, /line-gap-override:\s*(?:0%|\d+\.\d{2}%);/);
+      assert.match(
+        generated.preloadHtml,
+        /^<link rel="preload" href="\/fonts\/[^"]+" as="font" type="font\/woff2" crossorigin="anonymous">$/,
+      );
+    }
+  });
+
+  it('parses real production .woff2 fonts from xinu-h2 cleanly', () => {
+    if (!fs.existsSync(XINU_FONTS_DIR)) return;
+    const files = fs.readdirSync(XINU_FONTS_DIR).filter((f) => f.endsWith('.woff2'));
+    for (const file of files) {
+      const parsed = parseFont(toPureArrayBuffer(fs.readFileSync(path.join(XINU_FONTS_DIR, file))));
+      const out = generateFallbackCss(parsed);
+      const pct = out.calculation.overrides.sizeAdjust * 100;
+      assert.ok(pct >= 70 && pct <= 135, `${file}: size-adjust ${pct.toFixed(2)}% out of range`);
+    }
+  });
+});
+
+describe('Tipo — built-in fallback profiles & CSS generation', () => {
+  it('supports all 7 built-in system fallbacks and case-insensitive aliases', () => {
+    assert.equal(FALLBACK_FONT_NAMES.length, 7);
+    const parsed = parseFont(fs.readFileSync(LIBERATION_SANS));
+
+    for (const name of FALLBACK_FONT_NAMES) {
+      const profile = FALLBACK_FONTS[name];
+      assert.ok(profile.unitsPerEm > 0);
+      assert.ok(profile.weightedAvgCharWidth > 0);
+
+      const out = generateFallbackCss(parsed, {
+        fallback: name.toLowerCase(),
+        fontFamily: 'Brand Sans',
+        src: '/fonts/brand-sans.woff2',
+      });
+      assert.equal(out.calculation.fallback.name, name);
+      assert.ok(Number.isFinite(out.calculation.overrides.sizeAdjust));
+      assert.ok(out.css.includes(`local('${profile.localNames[0]}')`));
+      assert.ok(out.fontFamilyStack.includes("'Brand Sans', 'Brand Sans Fallback'"));
+    }
+
+    assert.equal(resolveFallbackProfile('helvetica').name, 'Helvetica Neue');
+    assert.equal(resolveFallbackProfile('times').name, 'Times New Roman');
+    assert.equal(resolveFallbackProfile('courier').name, 'Courier New');
+  });
+});
+
+describe('Tipo — CLI (bin/tipo.mjs)', () => {
+  it('prints help and exits 0 on --help', () => {
+    const stdout = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
+    assert.match(stdout, /Tipo v1\.0\.0/);
+    assert.match(stdout, /--fallback/);
+    assert.match(stdout, /--json/);
+  });
+
+  it('generates valid CSS with --fallback, --name, and --src flags', () => {
+    const stdout = execFileSync(
+      process.execPath,
+      [
+        cliPath,
+        LIBERATION_SANS,
+        '--fallback',
+        'Arial',
+        '--name',
+        'Brand Sans',
+        '--src',
+        '/fonts/brand-sans.woff2',
+      ],
+      { encoding: 'utf8' },
+    );
+
+    assert.match(stdout, /font-family:\s*'Brand Sans';/);
+    assert.match(stdout, /font-family:\s*'Brand Sans Fallback';/);
+    assert.match(stdout, /src:\s*url\('\/fonts\/brand-sans\.woff2'\)\s*format\('woff2'\);/);
+    assert.match(stdout, /src:\s*local\('Arial'\);/);
+    assert.match(stdout, /size-adjust:\s*100\.00%;/);
+    assert.match(stdout, /ascent-override:\s*90\.53%;/);
+    assert.match(stdout, /descent-override:\s*21\.19%;/);
+    assert.match(stdout, /line-gap-override:\s*3\.27%;/);
+  });
+
+  it('outputs valid structured JSON with --json on a real .woff2 file', () => {
+    const woff2File = path.join(MEZCALMUR_FONTS_DIR, 'libre-baskerville-400-normal-latin.woff2');
+    const stdout = execFileSync(process.execPath, [cliPath, woff2File, '--json'], {
+      encoding: 'utf8',
+    });
+
+    const data = JSON.parse(stdout);
+    assert.equal(data.calculation.font.format, 'woff2');
+    assert.equal(data.calculation.font.family, 'Libre Baskerville');
+    assert.ok(data.calculation.overrides.sizeAdjust > 0.7 && data.calculation.overrides.sizeAdjust < 1.35);
+    assert.ok(typeof data.css === 'string' && data.css.includes('@font-face'));
+    assert.ok(typeof data.preloadHtml === 'string' && data.preloadHtml.includes('rel="preload"'));
+  });
+
+  it('writes CSS to disk with --out and exits 0', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tipo-cli-test-'));
+    const outFile = path.join(tmpDir, 'brand-font.css');
+    try {
+      execFileSync(
+        process.execPath,
+        [cliPath, LIBERATION_SERIF, '--fallback', 'Georgia', '--out', outFile],
+        { encoding: 'utf8' },
+      );
+      assert.ok(fs.existsSync(outFile));
+      const written = fs.readFileSync(outFile, 'utf8');
+      assert.match(written, /@font-face/);
+      assert.match(written, /local\('Georgia'\)/);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('exits non-zero for missing input file', () => {
+    let exitCode = 0;
+    try {
+      execFileSync(process.execPath, [cliPath, '/nonexistent/path/font.ttf'], {
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      exitCode = err.status ?? 1;
+    }
+    assert.notEqual(exitCode, 0);
+  });
+});

@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="Tipo — Zero-CLS Font Metric &amp; Fallback CSS Generator">
+  <defs>
+    <!-- Subtle Risograph halftone dot pattern -->
+    <pattern id="riso-dots" width="10" height="10" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#6F2C8C" fill-opacity="0.11" />
+    </pattern>
+    <!-- Diagonal riso hatch for line-gap / x-height highlight bands -->
+    <pattern id="riso-hatch-vermilion" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#FE5226" stroke-width="1.5" stroke-opacity="0.18" />
+    </pattern>
+    <pattern id="riso-hatch-plum" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#6F2C8C" stroke-width="1.4" stroke-opacity="0.14" />
+    </pattern>
+  </defs>
+
+  <!-- Warm Risograph paper ground -->
+  <rect width="1200" height="420" fill="#FFF9D9" rx="14" />
+  <rect width="1200" height="420" fill="url(#riso-dots)" rx="14" />
+
+  <!-- Outer editorial frame -->
+  <rect x="20" y="20" width="1160" height="380" fill="none" stroke="#6F2C8C" stroke-width="1.5" stroke-opacity="0.45" rx="6" />
+
+  <!-- Risograph corner registration crosshairs -->
+  <g stroke="#6F2C8C" stroke-width="1.2" fill="none" opacity="0.65">
+    <circle cx="42" cy="42" r="5" />
+    <line x1="34" y1="42" x2="50" y2="42" />
+    <line x1="42" y1="34" x2="42" y2="50" />
+
+    <circle cx="1158" cy="42" r="5" />
+    <line x1="1150" y1="42" x2="1166" y2="42" />
+    <line x1="1158" y1="34" x2="1158" y2="50" />
+
+    <circle cx="42" cy="378" r="5" />
+    <line x1="34" y1="378" x2="50" y2="378" />
+    <line x1="42" y1="370" x2="42" y2="386" />
+
+    <circle cx="1158" cy="378" r="5" />
+    <line x1="1150" y1="378" x2="1166" y2="378" />
+    <line x1="1158" y1="370" x2="1158" y2="386" />
+  </g>
+
+  <!-- Typographic Metric Bands (left specimen region x=68..665) -->
+  <!-- Ascent to Cap-Height band -->
+  <rect x="68" y="88" width="590" height="28" fill="url(#riso-hatch-plum)" />
+  <!-- x-Height band -->
+  <rect x="68" y="176" width="590" height="114" fill="url(#riso-hatch-vermilion)" />
+  <!-- Descent band -->
+  <rect x="68" y="290" width="590" height="54" fill="url(#riso-hatch-plum)" />
+
+  <!-- Horizontal Metric Guide Lines -->
+  <!-- Ascender line -->
+  <line x1="68" y1="88" x2="658" y2="88" stroke="#6F2C8C" stroke-width="1.2" stroke-dasharray="5 4" stroke-opacity="0.7" />
+  <!-- Cap-height line -->
+  <line x1="68" y1="116" x2="658" y2="116" stroke="#6F2C8C" stroke-width="1.5" stroke-opacity="0.85" />
+  <!-- x-height line -->
+  <line x1="68" y1="176" x2="658" y2="176" stroke="#FE5226" stroke-width="1.6" stroke-dasharray="7 4" />
+  <!-- Baseline (primary anchor) -->
+  <line x1="68" y1="290" x2="658" y2="290" stroke="#6F2C8C" stroke-width="2.2" />
+  <!-- Descender line -->
+  <line x1="68" y1="344" x2="658" y2="344" stroke="#FE5226" stroke-width="1.2" stroke-dasharray="5 4" stroke-opacity="0.8" />
+
+  <!-- Right-aligned Metric Axis Labels on the Diagram -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.2">
+    <text x="72" y="82" fill="#6F2C8C" opacity="0.85">ASCENT-OVERRIDE</text>
+    <text x="536" y="110" fill="#6F2C8C">CAP HEIGHT</text>
+    <text x="556" y="170" fill="#FE5226">X-HEIGHT</text>
+    <text x="554" y="284" fill="#6F2C8C">BASELINE</text>
+    <text x="72" y="360" fill="#FE5226">DESCENT-OVERRIDE</text>
+  </g>
+
+  <!-- Vertical Caliper Brackets showing size-adjust alignment -->
+  <g stroke="#FE5226" stroke-width="1.5" fill="none">
+    <!-- Left x-height caliper -->
+    <path d="M 88 176 L 78 176 L 78 290 L 88 290" />
+    <!-- Advance width horizontal caliper under specimen -->
+    <line x1="145" y1="316" x2="495" y2="316" stroke="#6F2C8C" stroke-width="1.3" />
+    <line x1="145" y1="310" x2="145" y2="322" stroke="#6F2C8C" stroke-width="1.5" />
+    <line x1="495" y1="310" x2="495" y2="322" stroke="#6F2C8C" stroke-width="1.5" />
+  </g>
+  <rect x="255" y="305" width="130" height="20" rx="3" fill="#FFF9D9" stroke="#6F2C8C" stroke-width="1" />
+  <text x="320" y="319" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#6F2C8C" letter-spacing="0.8">SIZE-ADJUST</text>
+
+  <!-- Specimen Glyph Overlay: Risograph overprint showing Fallback (Vermilion) locked to Web Font (Plum) -->
+  <!-- Subtle misregistration shadow representing unadjusted vs locked fallback -->
+  <text
+    x="148"
+    y="290"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="226"
+    font-weight="700"
+    letter-spacing="-6"
+    fill="#FE5226"
+    fill-opacity="0.34"
+    transform="translate(7, -3)"
+  >Tipo</text>
+
+  <text
+    x="148"
+    y="290"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="226"
+    font-weight="700"
+    letter-spacing="-6"
+    fill="#6F2C8C"
+    style="mix-blend-mode: multiply"
+  >Tipo</text>
+
+  <!-- Node anchor dots on key typographic intersections -->
+  <g>
+    <circle cx="152" cy="116" r="4.5" fill="#FE5226" stroke="#FFF9D9" stroke-width="1.5" />
+    <circle cx="318" cy="176" r="4.5" fill="#FE5226" stroke="#FFF9D9" stroke-width="1.5" />
+    <circle cx="388" cy="344" r="4.5" fill="#6F2C8C" stroke="#FFF9D9" stroke-width="1.5" />
+    <circle cx="495" cy="290" r="4.5" fill="#6F2C8C" stroke="#FFF9D9" stroke-width="1.5" />
+  </g>
+
+  <!-- Vertical divider between diagram and editorial spec sheet -->
+  <line x1="696" y1="54" x2="696" y2="366" stroke="#6F2C8C" stroke-width="1.5" stroke-dasharray="3 5" stroke-opacity="0.55" />
+
+  <!-- Right Panel: Title, Pitch & CSS Override Readout -->
+  <g transform="translate(734, 66)">
+    <!-- Riso ink stamp header -->
+    <rect x="0" y="0" width="96" height="24" rx="3" fill="#FE5226" />
+    <text x="48" y="16" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FFF9D9" letter-spacing="1.6">ZERO-CLS</text>
+    <text x="110" y="16" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#6F2C8C" letter-spacing="1.2">OPENTYPE METRIC ENGINE</text>
+
+    <!-- Headline -->
+    <text x="0" y="64" font-family="Georgia, 'Times New Roman', serif" font-size="34" font-weight="700" fill="#6F2C8C" letter-spacing="-0.5">Fallback CSS without</text>
+    <text x="0" y="102" font-family="Georgia, 'Times New Roman', serif" font-size="34" font-weight="700" fill="#FE5226" letter-spacing="-0.5">layout shift.</text>
+
+    <!-- Code Spec Box -->
+    <rect x="0" y="124" width="406" height="126" rx="6" fill="#6F2C8C" fill-opacity="0.06" stroke="#6F2C8C" stroke-width="1.5" />
+    <!-- Top accent bar -->
+    <rect x="0" y="124" width="406" height="24" rx="5" fill="#6F2C8C" />
+    <text x="14" y="140" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#FFF9D9" letter-spacing="0.9">@font-face · Brand Sans Fallback</text>
+    <text x="392" y="140" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#FFF9D9" opacity="0.85">CLS 0.000</text>
+
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600">
+      <text x="16" y="170" fill="#6F2C8C">size-adjust:</text>
+      <text x="200" y="170" fill="#FE5226" font-weight="700">104.25%;</text>
+
+      <text x="16" y="192" fill="#6F2C8C">ascent-override:</text>
+      <text x="200" y="192" fill="#FE5226" font-weight="700">91.80%;</text>
+
+      <text x="16" y="214" fill="#6F2C8C">descent-override:</text>
+      <text x="200" y="214" fill="#FE5226" font-weight="700">22.40%;</text>
+
+      <text x="16" y="236" fill="#6F2C8C">line-gap-override:</text>
+      <text x="200" y="236" fill="#FE5226" font-weight="700">0%;</text>
+    </g>
+
+    <!-- Format Badges -->
+    <g transform="translate(0, 268)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">
+      <rect x="0" y="0" width="60" height="24" rx="3" fill="none" stroke="#6F2C8C" stroke-width="1.3" />
+      <text x="30" y="16" text-anchor="middle" fill="#6F2C8C">.TTF</text>
+
+      <rect x="70" y="0" width="60" height="24" rx="3" fill="none" stroke="#6F2C8C" stroke-width="1.3" />
+      <text x="100" y="16" text-anchor="middle" fill="#6F2C8C">.OTF</text>
+
+      <rect x="140" y="0" width="70" height="24" rx="3" fill="none" stroke="#6F2C8C" stroke-width="1.3" />
+      <text x="175" y="16" text-anchor="middle" fill="#6F2C8C">.WOFF</text>
+
+      <rect x="220" y="0" width="76" height="24" rx="3" fill="#FE5226" />
+      <text x="258" y="16" text-anchor="middle" fill="#FFF9D9">.WOFF2</text>
+
+      <text x="406" y="16" text-anchor="end" fill="#6F2C8C" opacity="0.8" font-size="11">BROWSER + CLI</text>
+    </g>
+  </g>
+</svg>

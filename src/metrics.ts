@@ -1,0 +1,208 @@
+import { recommendFallback, resolveFallbackProfile } from './fallbacks.js';
+import {
+  ClsEstimate,
+  FallbackCalculationResult,
+  FallbackFontName,
+  FallbackFontProfile,
+  FallbackOverrides,
+  MetricComparison,
+  NormalizedFontMetrics,
+  ParsedFontMetrics,
+} from './types.js';
+
+function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+/**
+ * Formats a CSS Fonts Level 4 percentage ratio (e.g. 1.0425 -> "104.25%", 0 -> "0%").
+ */
+export function formatOverridePercent(ratio: number): string {
+  const pct = roundTo(ratio * 100, 2);
+  if (pct === 0 || Object.is(pct, -0)) {
+    return '0%';
+  }
+  return `${pct.toFixed(2)}%`;
+}
+
+function normalizeWebMetrics(font: ParsedFontMetrics): NormalizedFontMetrics {
+  const upm = font.unitsPerEm;
+  const ascent = font.ascent / upm;
+  const descent = font.descent / upm; // negative
+  const lineGap = font.lineGap / upm;
+  return {
+    ascent: roundTo(ascent, 4),
+    descent: roundTo(descent, 4),
+    lineGap: roundTo(lineGap, 4),
+    lineHeight: roundTo(ascent + Math.abs(descent) + lineGap, 4),
+    capHeight: font.capHeight !== null ? roundTo(font.capHeight / upm, 4) : null,
+    xHeight: font.xHeight !== null ? roundTo(font.xHeight / upm, 4) : null,
+    avgCharWidth: roundTo(font.weightedAvgCharWidth / upm, 4),
+  };
+}
+
+function normalizeFallbackMetrics(fb: FallbackFontProfile): NormalizedFontMetrics {
+  const upm = fb.unitsPerEm;
+  const ascent = fb.ascent / upm;
+  const descent = fb.descent / upm;
+  const lineGap = fb.lineGap / upm;
+  return {
+    ascent: roundTo(ascent, 4),
+    descent: roundTo(descent, 4),
+    lineGap: roundTo(lineGap, 4),
+    lineHeight: roundTo(ascent + Math.abs(descent) + lineGap, 4),
+    capHeight: roundTo(fb.capHeight / upm, 4),
+    xHeight: roundTo(fb.xHeight / upm, 4),
+    avgCharWidth: roundTo(fb.weightedAvgCharWidth / upm, 4),
+  };
+}
+
+function relativeDeltaPercent(actual: number, target: number): number {
+  if (target === 0) return 0;
+  return roundTo(((actual - target) / Math.abs(target)) * 100, 2);
+}
+
+function estimateClsReduction(
+  comparison: MetricComparison,
+  overrides: FallbackOverrides,
+): ClsEstimate {
+  const { webFont, rawFallback, adjustedFallback } = comparison;
+
+  // Unadjusted geometry drift:
+  // Vertical line-box height difference directly shifts all subsequent blocks on swap (highest CLS impact).
+  // Horizontal width difference causes text reflow / extra line wraps (second highest CLS impact).
+  const widthDrift = Math.abs(rawFallback.avgCharWidth - webFont.avgCharWidth) / webFont.avgCharWidth;
+  const lineHeightDrift = Math.abs(rawFallback.lineHeight - webFont.lineHeight) / webFont.lineHeight;
+  const baselineDrift = Math.abs(rawFallback.ascent - webFont.ascent) / webFont.lineHeight;
+
+  // Weighted composite shift score (percentage points)
+  const unadjustedShift = (lineHeightDrift * 0.5 + widthDrift * 0.4 + baselineDrift * 0.1) * 100;
+
+  // After overrides, line-height, ascent, descent, line-gap, and avgCharWidth all match 0.00%.
+  // Residual visual micro-shift comes from per-glyph variance, cap/x-height proportion, and extreme size-adjust.
+  let visualHeightVariance = 0.015;
+  if (webFont.xHeight !== null && adjustedFallback.xHeight !== null && webFont.xHeight > 0) {
+    visualHeightVariance =
+      Math.abs(adjustedFallback.xHeight - webFont.xHeight) / webFont.xHeight;
+  } else if (
+    webFont.capHeight !== null &&
+    adjustedFallback.capHeight !== null &&
+    webFont.capHeight > 0
+  ) {
+    visualHeightVariance =
+      Math.abs(adjustedFallback.capHeight - webFont.capHeight) / webFont.capHeight;
+  }
+
+  const sizeAdjustSpread = Math.abs(overrides.sizeAdjust - 1);
+  // Residual CLS risk stays very low (0.4% to ~3.5%) because line box & avg advance width are locked
+  const adjustedShift = Math.min(
+    unadjustedShift * 0.35,
+    Math.max(0.35, (visualHeightVariance * 0.08 + sizeAdjustSpread * 0.04) * 100),
+  );
+
+  const reduction =
+    unadjustedShift <= 0.5
+      ? 99.0
+      : Math.min(99.5, Math.max(50, ((unadjustedShift - adjustedShift) / unadjustedShift) * 100));
+
+  const roundedUnadjusted = roundTo(unadjustedShift, 2);
+  const roundedAdjusted = roundTo(adjustedShift, 2);
+  const roundedReduction = roundTo(reduction, 1);
+
+  const rating: ClsEstimate['rating'] =
+    roundedReduction >= 90 ? 'excellent' : roundedReduction >= 75 ? 'good' : 'moderate';
+
+  const summary =
+    unadjustedShift <= 1
+      ? `Minimal baseline mismatch (${roundedUnadjusted}%). Overrides lock vertical line-box height and horizontal advance width to near-zero CLS.`
+      : `Reduces estimated font-swap geometry shift from ${roundedUnadjusted}% to ~${roundedAdjusted}% (~${roundedReduction}% CLS reduction) by locking line-box height and average character width.`;
+
+  return {
+    unadjustedShiftPercent: roundedUnadjusted,
+    adjustedShiftPercent: roundedAdjusted,
+    estimatedClsReductionPercent: roundedReduction,
+    rating,
+    summary,
+  };
+}
+
+/**
+ * Computes exact CSS Font Loading Level 4 fallback descriptors (`size-adjust`,
+ * `ascent-override`, `descent-override`, `line-gap-override`) following the
+ * Next.js / Capsize / Google Fonts metric-override formula.
+ */
+export function calculateFallbackMetrics(
+  font: ParsedFontMetrics,
+  fallback?: FallbackFontName | FallbackFontProfile | string,
+): FallbackCalculationResult {
+  const fb = fallback ? resolveFallbackProfile(fallback) : recommendFallback(font);
+
+  const webAvgRatio = font.weightedAvgCharWidth / font.unitsPerEm;
+  const fbAvgRatio = fb.weightedAvgCharWidth / fb.unitsPerEm;
+
+  const sizeAdjust = webAvgRatio / fbAvgRatio;
+  const ascentOverride = font.ascent / (font.unitsPerEm * sizeAdjust);
+  const descentOverride = Math.abs(font.descent) / (font.unitsPerEm * sizeAdjust);
+  const lineGapOverride = Math.max(0, font.lineGap) / (font.unitsPerEm * sizeAdjust);
+
+  const overrides: FallbackOverrides = {
+    sizeAdjust: roundTo(sizeAdjust, 6),
+    sizeAdjustPercent: formatOverridePercent(sizeAdjust),
+    ascentOverride: roundTo(ascentOverride, 6),
+    ascentOverridePercent: formatOverridePercent(ascentOverride),
+    descentOverride: roundTo(descentOverride, 6),
+    descentOverridePercent: formatOverridePercent(descentOverride),
+    lineGapOverride: roundTo(lineGapOverride, 6),
+    lineGapOverridePercent: formatOverridePercent(lineGapOverride),
+  };
+
+  const webFont = normalizeWebMetrics(font);
+  const rawFallback = normalizeFallbackMetrics(fb);
+
+  const adjAscent = roundTo(ascentOverride * sizeAdjust, 4);
+  const adjDescent = roundTo(-(descentOverride * sizeAdjust), 4);
+  const adjLineGap = roundTo(lineGapOverride * sizeAdjust, 4);
+
+  const adjustedFallback: NormalizedFontMetrics = {
+    ascent: adjAscent,
+    descent: adjDescent,
+    lineGap: adjLineGap,
+    lineHeight: roundTo(adjAscent + Math.abs(adjDescent) + adjLineGap, 4),
+    capHeight: roundTo((fb.capHeight / fb.unitsPerEm) * sizeAdjust, 4),
+    xHeight: roundTo((fb.xHeight / fb.unitsPerEm) * sizeAdjust, 4),
+    avgCharWidth: roundTo((fb.weightedAvgCharWidth / fb.unitsPerEm) * sizeAdjust, 4),
+  };
+
+  const comparison: MetricComparison = {
+    webFont,
+    rawFallback,
+    adjustedFallback,
+    deltas: {
+      widthBeforePercent: relativeDeltaPercent(rawFallback.avgCharWidth, webFont.avgCharWidth),
+      widthAfterPercent: relativeDeltaPercent(adjustedFallback.avgCharWidth, webFont.avgCharWidth),
+      lineHeightBeforePercent: relativeDeltaPercent(rawFallback.lineHeight, webFont.lineHeight),
+      lineHeightAfterPercent: relativeDeltaPercent(adjustedFallback.lineHeight, webFont.lineHeight),
+      ascentBeforePercent: relativeDeltaPercent(rawFallback.ascent, webFont.ascent),
+      ascentAfterPercent: relativeDeltaPercent(adjustedFallback.ascent, webFont.ascent),
+      descentBeforePercent: relativeDeltaPercent(
+        Math.abs(rawFallback.descent),
+        Math.abs(webFont.descent),
+      ),
+      descentAfterPercent: relativeDeltaPercent(
+        Math.abs(adjustedFallback.descent),
+        Math.abs(webFont.descent),
+      ),
+    },
+  };
+
+  const cls = estimateClsReduction(comparison, overrides);
+
+  return {
+    font,
+    fallback: fb,
+    overrides,
+    comparison,
+    cls,
+  };
+}
