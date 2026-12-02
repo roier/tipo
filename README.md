@@ -2,6 +2,14 @@
   <img src="./assets/banner.svg" alt="Tipo — Zero-CLS Font Metric & Fallback CSS Generator" width="100%" />
 </p>
 
+<p align="center">
+  <a href="https://roier.dev/lab/tipo"><strong>Live Interactive Playground</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://roier.dev/blog/tipo-zero-cls-self-hosted-fonts"><strong>How It Was Built (Engineering Story)</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://roier.dev/lab"><strong>Full Roier Lab Suite</strong></a>
+</p>
+
 <h1 align="center">Tipo</h1>
 
 <p align="center">
@@ -10,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://roier.dev/lab#tipo"><strong>Try the Interactive Playground &rarr; roier.dev/lab#tipo</strong></a>
+  Drop a font file in the browser at <a href="https://roier.dev/lab/tipo"><strong>roier.dev/lab/tipo</strong></a> or read the engineering deep dive: <a href="https://roier.dev/blog/tipo-zero-cls-self-hosted-fonts"><strong>How Tipo Was Built</strong></a>.
 </p>
 
 ---
@@ -190,7 +198,18 @@ npm test
 
 ---
 
+## Part of [Roier Lab](https://roier.dev/lab)
+
+Explore the sibling open-source tools in the **[Roier Lab Suite](https://roier.dev/lab)**:
+
+| Tool | What It Does | Live Demo | GitHub |
+| :--- | :--- | :--- | :--- |
+| **Tono** | Tactile Web Audio micro-sound UI kit — 1-line CDN + HTML attributes, 0 KB assets | [roier.dev/lab/tono](https://roier.dev/lab/tono) | [roier/tono](https://github.com/roier/tono) |
+| **Faro** | Strips legacy JS polyfills from Cloudflare Web Analytics beacon for 100/100 Lighthouse | [roier.dev/lab/faro](https://roier.dev/lab/faro) | [roier/faro](https://github.com/roier/faro) |
+| **Axon** | Declarative YAML/JSON interactive isometric architecture diagrams for React | [roier.dev/lab/axon](https://roier.dev/lab/axon) | [roier/axon](https://github.com/roier/axon) |
+
 ## Interactive Lab & License
 
-- **Live Browser Tool**: [roier.dev/lab#tipo](https://roier.dev/lab#tipo)
-- **License**: [MIT](./LICENSE) &copy; 2026 [Roier](https://roier.dev)
+- **Live Browser Tool**: [roier.dev/lab/tipo](https://roier.dev/lab/tipo)
+- **Engineering Story**: [How Tipo Was Built](https://roier.dev/blog/tipo-zero-cls-self-hosted-fonts)
+- **License**: [MIT](./LICENSE) &copy; 2026 [Roier](https://roier.dev/lab/tipo)
