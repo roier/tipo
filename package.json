@@ -1,6 +1,6 @@
 {
   "name": "tipo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zero-CLS self-hosted font fallback calculator — extracts real OpenType metrics to generate exact size-adjust and override CSS",
   "type": "module",
   "main": "./dist/index.mjs",
@@ -11,6 +11,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.mjs",
+      "default": "./dist/vite.mjs"
     }
   },
   "bin": {
@@ -21,13 +26,14 @@
     "bin",
     "assets",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit --allowJs --module ESNext --moduleResolution Bundler --target ES2022 --strict --skipLibCheck bin/tipo.mjs",
     "test": "npm run build && node --test test/tipo.test.mjs",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run build && npm run typecheck && node --test test/tipo.test.mjs"
   },
   "keywords": [
     "font",
@@ -41,6 +47,11 @@
     "truetype",
     "woff",
     "woff2",
+    "variable-fonts",
+    "fvar",
+    "tailwind",
+    "panda-css",
+    "vite-plugin",
     "web-performance",
     "core-web-vitals",
     "css",

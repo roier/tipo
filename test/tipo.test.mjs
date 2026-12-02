@@ -8,16 +8,20 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 
 import {
+  analyzeFontBuffer,
   calculateFallbackMetrics,
+  CHARSET_PRESETS,
   detectFontFormat,
   FALLBACK_FONT_NAMES,
   FALLBACK_FONTS,
   generateFallbackCss,
+  OUTPUT_FORMATS,
   parseFont,
   recommendFallback,
   resolveFallbackProfile,
   TipoError,
 } from '../dist/index.mjs';
+import tipoPluginDefault, { tipoPlugin } from '../dist/vite.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -93,6 +97,90 @@ function convertSfntToWoff1(sfntBytes) {
 
 function toPureArrayBuffer(nodeBuffer) {
   return nodeBuffer.buffer.slice(nodeBuffer.byteOffset, nodeBuffer.byteOffset + nodeBuffer.byteLength);
+}
+
+/**
+ * Builds a spec-compliant OpenType `fvar` binary table and grafts it into a real SFNT (.ttf/.otf)
+ * binary so we can deterministically test variable font axis parsing & CSS weight ranges.
+ */
+function injectFvarTableIntoSfnt(sfntBytes, axes) {
+  const fvarSize = 16 + axes.length * 20;
+  const fvar = new Uint8Array(fvarSize);
+  const fvarView = new DataView(fvar.buffer);
+  fvarView.setUint16(0, 1, false); // majorVersion
+  fvarView.setUint16(2, 0, false); // minorVersion
+  fvarView.setUint16(4, 16, false); // axesArrayOffset
+  fvarView.setUint16(6, 2, false); // reserved
+  fvarView.setUint16(8, axes.length, false); // axisCount
+  fvarView.setUint16(10, 20, false); // axisSize
+  fvarView.setUint16(12, 0, false); // instanceCount
+  fvarView.setUint16(14, 0, false); // instanceSize
+
+  axes.forEach((axis, idx) => {
+    const pos = 16 + idx * 20;
+    for (let c = 0; c < 4; c += 1) {
+      fvar[pos + c] = axis.tag.charCodeAt(c);
+    }
+    fvarView.setInt32(pos + 4, Math.round(axis.minValue * 65536), false);
+    fvarView.setInt32(pos + 8, Math.round(axis.defaultValue * 65536), false);
+    fvarView.setInt32(pos + 12, Math.round(axis.maxValue * 65536), false);
+    fvarView.setUint16(pos + 16, axis.flags ?? 0, false);
+    fvarView.setUint16(pos + 18, axis.axisNameID ?? 256 + idx, false);
+  });
+
+  const view = new DataView(sfntBytes.buffer, sfntBytes.byteOffset, sfntBytes.byteLength);
+  const scaler = view.getUint32(0, false);
+  const origNumTables = view.getUint16(4, false);
+
+  const tables = [];
+  for (let i = 0; i < origNumTables; i += 1) {
+    const recOffset = 12 + i * 16;
+    const tag = String.fromCharCode(
+      sfntBytes[recOffset],
+      sfntBytes[recOffset + 1],
+      sfntBytes[recOffset + 2],
+      sfntBytes[recOffset + 3],
+    );
+    if (tag === 'fvar') continue;
+    const checksum = view.getUint32(recOffset + 4, false);
+    const offset = view.getUint32(recOffset + 8, false);
+    const length = view.getUint32(recOffset + 12, false);
+    tables.push({ tag, checksum, data: sfntBytes.subarray(offset, offset + length) });
+  }
+  tables.push({ tag: 'fvar', checksum: 0, data: fvar });
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+
+  const numTables = tables.length;
+  const headerAndDirSize = 12 + numTables * 16;
+  let totalSize = headerAndDirSize;
+  const placed = tables.map((t) => {
+    const offset = totalSize;
+    const padded = (t.data.byteLength + 3) & ~3;
+    totalSize += padded;
+    return { ...t, offset };
+  });
+
+  const out = new Uint8Array(totalSize);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, scaler, false);
+  outView.setUint16(4, numTables, false);
+  const maxPow2 = 1 << Math.floor(Math.log2(numTables));
+  outView.setUint16(6, maxPow2 * 16, false);
+  outView.setUint16(8, Math.floor(Math.log2(numTables)), false);
+  outView.setUint16(10, numTables * 16 - maxPow2 * 16, false);
+
+  placed.forEach((t, idx) => {
+    const recPos = 12 + idx * 16;
+    for (let c = 0; c < 4; c += 1) {
+      out[recPos + c] = t.tag.charCodeAt(c);
+    }
+    outView.setUint32(recPos + 4, t.checksum, false);
+    outView.setUint32(recPos + 8, t.offset, false);
+    outView.setUint32(recPos + 12, t.data.byteLength, false);
+    out.set(t.data, t.offset);
+  });
+
+  return out;
 }
 
 describe('Tipo — format detection & error handling', () => {
@@ -311,8 +399,10 @@ describe('Tipo — built-in fallback profiles & CSS generation', () => {
 describe('Tipo — CLI (bin/tipo.mjs)', () => {
   it('prints help and exits 0 on --help', () => {
     const stdout = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
-    assert.match(stdout, /Tipo v1\.0\.0/);
+    assert.match(stdout, /Tipo v1\.1\.0/);
     assert.match(stdout, /--fallback/);
+    assert.match(stdout, /--charset/);
+    assert.match(stdout, /--format/);
     assert.match(stdout, /--json/);
   });
 
@@ -384,5 +474,287 @@ describe('Tipo — CLI (bin/tipo.mjs)', () => {
       exitCode = err.status ?? 1;
     }
     assert.notEqual(exitCode, 0);
+  });
+
+  it('supports --format tailwind, --format panda, and --charset flags via CLI', () => {
+    const twStdout = execFileSync(
+      process.execPath,
+      [
+        cliPath,
+        LIBERATION_SANS,
+        '--name',
+        'Brand Sans',
+        '--src',
+        '/fonts/brand-sans.woff2',
+        '--format',
+        'tailwind',
+        '--charset',
+        'latin-ext',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.match(twStdout, /@font-face\s*\{/);
+    assert.match(twStdout, /@theme\s*\{/);
+    assert.match(twStdout, /--font-brand-sans:\s*"Brand Sans", "Brand Sans Fallback", sans-serif;/);
+    assert.match(twStdout, /charset latin-ext/);
+
+    const pandaStdout = execFileSync(
+      process.execPath,
+      [
+        cliPath,
+        LIBERATION_SANS,
+        '--name',
+        'Brand Sans',
+        '--format',
+        'panda',
+        '--charset',
+        'cjk',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.match(pandaStdout, /@font-face\s*\{/);
+    assert.match(pandaStdout, /tokens:\s*\{/);
+    assert.match(pandaStdout, /fonts:\s*\{/);
+    assert.match(
+      pandaStdout,
+      /'brand-sans':\s*\{\s*value:\s*\['"Brand Sans"', '"Brand Sans Fallback"', 'sans-serif'\],/,
+    );
+
+    const jsonStdout = execFileSync(
+      process.execPath,
+      [cliPath, LIBERATION_SANS, '--charset', 'cjk', '--format', 'tailwind', '--json'],
+      { encoding: 'utf8' },
+    );
+    const parsedJson = JSON.parse(jsonStdout);
+    assert.equal(parsedJson.charset, 'cjk');
+    assert.equal(parsedJson.format, 'tailwind');
+    assert.equal(parsedJson.calculation.charset, 'cjk');
+    assert.equal(parsedJson.calculation.font.charset, 'cjk');
+    assert.equal(parsedJson.calculation.font.charWidthSample.method, 'cmap-hmtx-cjk');
+  });
+});
+
+describe('Tipo v1.1 — Variable font (fvar) axis parsing', () => {
+  it('parses OpenType fvar axes (wght, wdth, opsz, slnt) and emits font-weight range in @font-face', () => {
+    const baseTtf = new Uint8Array(fs.readFileSync(LIBERATION_SANS));
+    const staticParsed = analyzeFontBuffer(baseTtf);
+    assert.equal(staticParsed.variable?.isVariable, false);
+    assert.deepEqual(staticParsed.variable?.axes, []);
+    assert.equal(staticParsed.tables.fvar, null);
+
+    const varTtf = injectFvarTableIntoSfnt(baseTtf, [
+      { tag: 'wght', minValue: 100, defaultValue: 400, maxValue: 900 },
+      { tag: 'wdth', minValue: 75, defaultValue: 100, maxValue: 125 },
+      { tag: 'opsz', minValue: 8, defaultValue: 14, maxValue: 144 },
+      { tag: 'slnt', minValue: -12, defaultValue: 0, maxValue: 0 },
+    ]);
+
+    const parsed = analyzeFontBuffer(varTtf);
+    assert.equal(parsed.variable?.isVariable, true);
+    assert.deepEqual(parsed.variable?.weightRange, [100, 900]);
+    assert.equal(parsed.tables.fvar?.axesCount, 4);
+    assert.equal(parsed.tables.fvar?.axisSize, 20);
+    assert.deepEqual(
+      parsed.variable?.axes.map((a) => ({
+        tag: a.tag,
+        minValue: a.minValue,
+        defaultValue: a.defaultValue,
+        maxValue: a.maxValue,
+      })),
+      [
+        { tag: 'wght', minValue: 100, defaultValue: 400, maxValue: 900 },
+        { tag: 'wdth', minValue: 75, defaultValue: 100, maxValue: 125 },
+        { tag: 'opsz', minValue: 8, defaultValue: 14, maxValue: 144 },
+        { tag: 'slnt', minValue: -12, defaultValue: 0, maxValue: 0 },
+      ],
+    );
+
+    const autoCss = generateFallbackCss(parsed, {
+      fontFamily: 'Variable Sans',
+      src: '/fonts/variable-sans.woff2',
+    });
+    assert.match(autoCss.primaryFontFaceCss, /font-weight:\s*100 900;/);
+    assert.match(autoCss.css, /Variable axes: wght\(100\.\.900\)/);
+
+    const explicitCss = generateFallbackCss(parsed, {
+      fontFamily: 'Variable Sans',
+      fontWeight: 600,
+    });
+    assert.match(explicitCss.primaryFontFaceCss, /font-weight:\s*600;/);
+
+    // Also verify WOFF 1.0 preserves fvar table extraction identically
+    const varWoff1 = convertSfntToWoff1(varTtf);
+    const parsedWoff1 = analyzeFontBuffer(varWoff1);
+    assert.equal(parsedWoff1.format, 'woff');
+    assert.equal(parsedWoff1.variable?.isVariable, true);
+    assert.deepEqual(parsedWoff1.variable?.weightRange, [100, 900]);
+    assert.equal(parsedWoff1.variable?.axes.length, 4);
+  });
+});
+
+describe('Tipo v1.1 — Charset & language weighting (en-es, latin-ext, cjk)', () => {
+  it('computes distinct weighted advance widths and metadata across all 3 charset presets', () => {
+    assert.deepEqual([...CHARSET_PRESETS], ['en-es', 'latin-ext', 'cjk']);
+    const buf = fs.readFileSync(LIBERATION_SANS);
+
+    const enEs = analyzeFontBuffer(buf, { charset: 'en-es' });
+    const latinExt = analyzeFontBuffer(buf, { charset: 'latin-ext' });
+    const cjk = analyzeFontBuffer(buf, { charset: 'cjk' });
+
+    assert.equal(enEs.charset, 'en-es');
+    assert.equal(enEs.charWidthSample.charset, 'en-es');
+    assert.equal(enEs.charWidthSample.method, 'cmap-hmtx-en-es');
+
+    assert.equal(latinExt.charset, 'latin-ext');
+    assert.equal(latinExt.charWidthSample.charset, 'latin-ext');
+    assert.equal(latinExt.charWidthSample.method, 'cmap-hmtx-latin-ext');
+
+    assert.equal(cjk.charset, 'cjk');
+    assert.equal(cjk.charWidthSample.charset, 'cjk');
+    assert.equal(cjk.charWidthSample.method, 'cmap-hmtx-cjk');
+
+    // Proportional widths shift upwards from en-es -> latin-ext -> cjk (fewer spaces, more numerals/uppercase)
+    assert.ok(latinExt.weightedAvgCharWidth > enEs.weightedAvgCharWidth);
+    assert.ok(cjk.weightedAvgCharWidth > latinExt.weightedAvgCharWidth);
+
+    // Calibrated fallback metrics keep Liberation Sans vs Arial size-adjust ≈ 1.0 across all 3 presets
+    for (const parsed of [enEs, latinExt, cjk]) {
+      const calc = calculateFallbackMetrics(parsed, 'Arial');
+      assert.equal(calc.charset, parsed.charset);
+      assert.ok(
+        Math.abs(calc.overrides.sizeAdjust - 1) < 0.005,
+        `charset ${parsed.charset}: expected sizeAdjust ≈ 1.0, got ${calc.overrides.sizeAdjust}`,
+      );
+      const out = generateFallbackCss(calc);
+      assert.equal(out.charset, parsed.charset);
+    }
+
+    assert.throws(
+      () => analyzeFontBuffer(buf, { charset: 'klingon' }),
+      (err) => err instanceof TipoError && err.code === 'INVALID_OPTION',
+    );
+  });
+});
+
+describe('Tipo v1.1 — Output formats (css, tailwind, panda)', () => {
+  it('generates standard CSS, Tailwind CSS v4 @theme, and Panda CSS tokens.fonts snippets', () => {
+    assert.deepEqual([...OUTPUT_FORMATS], ['css', 'tailwind', 'panda']);
+    const parsed = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+
+    const cssOut = generateFallbackCss(parsed, {
+      format: 'css',
+      fontFamily: 'Brand Sans',
+      src: '/fonts/brand-sans.woff2',
+    });
+    assert.equal(cssOut.format, 'css');
+    assert.match(cssOut.css, /:root\s*\{\s*--font-brand-sans: 'Brand Sans', 'Brand Sans Fallback', sans-serif;/);
+
+    const twOut = generateFallbackCss(parsed, {
+      format: 'tailwind',
+      fontFamily: 'Brand Sans',
+      src: '/fonts/brand-sans.woff2',
+    });
+    assert.equal(twOut.format, 'tailwind');
+    assert.match(twOut.css, /@font-face\s*\{/);
+    assert.match(
+      twOut.css,
+      /@theme\s*\{\s*--font-brand-sans: "Brand Sans", "Brand Sans Fallback", sans-serif;\s*\}/,
+    );
+    assert.equal(
+      twOut.themeSnippet,
+      '@theme {\n  --font-brand-sans: "Brand Sans", "Brand Sans Fallback", sans-serif;\n}',
+    );
+
+    const pandaOut = generateFallbackCss(parsed, {
+      format: 'panda',
+      fontFamily: 'Editorial',
+      src: '/fonts/editorial.woff2',
+    });
+    assert.equal(pandaOut.format, 'panda');
+    assert.match(pandaOut.css, /@font-face\s*\{/);
+    assert.match(
+      pandaOut.css,
+      /tokens:\s*\{\s*fonts:\s*\{\s*editorial:\s*\{\s*value:\s*\['"Editorial"', '"Editorial Fallback"', 'sans-serif'\],/,
+    );
+    assert.ok(pandaOut.themeSnippet?.includes('tokens: {'));
+
+    // Backwards compatibility: legacy binary format override ('woff2') still outputs 'css'
+    const legacyOut = generateFallbackCss(parsed, {
+      format: 'woff2',
+      fontFamily: 'Legacy Sans',
+    });
+    assert.equal(legacyOut.format, 'css');
+    assert.match(legacyOut.primaryFontFaceCss, /format\('woff2'\)/);
+  });
+});
+
+describe('Tipo v1.1 — Vite plugin (@roier/tipo/vite)', () => {
+  it('resolves virtual:tipo-fonts.css and generates zero-CLS CSS from a real local .woff2 font', () => {
+    assert.equal(tipoPluginDefault, tipoPlugin);
+
+    const woff2File = path.join(MEZCALMUR_FONTS_DIR, 'libre-baskerville-400-normal-latin.woff2');
+    assert.ok(fs.existsSync(woff2File), 'Expected real local .woff2 font fixture');
+
+    const plugin = tipoPlugin({
+      fonts: [
+        {
+          path: woff2File,
+          fontFamily: 'Libre Baskerville',
+          src: '/fonts/libre-baskerville.woff2',
+        },
+      ],
+      charset: 'latin-ext',
+      format: 'tailwind',
+    });
+
+    assert.equal(plugin.name, 'tipo:zero-cls-fonts');
+    assert.equal(plugin.resolveId('virtual:tipo-fonts.css'), '\0virtual:tipo-fonts.css');
+    assert.equal(plugin.resolveId('./other.css'), undefined);
+
+    const css = plugin.load('\0virtual:tipo-fonts.css');
+    assert.ok(typeof css === 'string');
+    assert.match(css, /@font-face\s*\{/);
+    assert.match(css, /font-family:\s*'Libre Baskerville';/);
+    assert.match(css, /font-family:\s*'Libre Baskerville Fallback';/);
+    assert.match(css, /src:\s*url\('\/fonts\/libre-baskerville\.woff2'\)\s*format\('woff2'\);/);
+    assert.match(css, /size-adjust:\s*\d+\.\d{2}%;/);
+    assert.match(css, /ascent-override:\s*\d+\.\d{2}%;/);
+    assert.match(css, /descent-override:\s*\d+\.\d{2}%;/);
+    assert.match(css, /@theme\s*\{/);
+    assert.match(css, /--font-libre-baskerville:\s*"Libre Baskerville", "Libre Baskerville Fallback", serif;/);
+    assert.equal(plugin.load('./other.css'), undefined);
+
+    // Verify HMR invalidation on tracked font file update
+    let invalidated = false;
+    let reloaded = false;
+    const mockMod = { id: '\0virtual:tipo-fonts.css' };
+    const hmrResult = plugin.handleHotUpdate({
+      file: woff2File,
+      server: {
+        moduleGraph: {
+          getModuleById: (id) => (id === '\0virtual:tipo-fonts.css' ? mockMod : undefined),
+          invalidateModule: (mod) => {
+            if (mod === mockMod) invalidated = true;
+          },
+        },
+        ws: {
+          send: (payload) => {
+            if (payload.type === 'full-reload') reloaded = true;
+          },
+        },
+      },
+    });
+    assert.deepEqual(hmrResult, []);
+    assert.equal(invalidated, true);
+    assert.equal(reloaded, true);
+
+    // Verify custom virtualId works
+    const customPlugin = tipoPlugin({
+      virtualId: 'virtual:brand-fonts.css',
+      fonts: [woff2File],
+    });
+    assert.equal(customPlugin.resolveId('virtual:brand-fonts.css'), '\0virtual:brand-fonts.css');
+    const customCss = customPlugin.load('\0virtual:brand-fonts.css');
+    assert.ok(typeof customCss === 'string' && customCss.includes('size-adjust:'));
   });
 });

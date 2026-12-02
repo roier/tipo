@@ -45,8 +45,8 @@ Tipo parses the raw font binary directly (zero server, zero native bindings, zer
    - **`.woff`** — WOFF 1.0 header + pure-JS zlib table decompression
    - **`.woff2`** — WOFF 2.0 header, variable-length table directory, pure-JS Brotli decompression, and `hmtx` transform-1 reconstruction
 2. **Real OpenType table extraction**:
-   - `head` (`unitsPerEm`), `hhea` (`ascender`, `descender`, `lineGap`, `numberOfHMetrics`), `OS/2` (`sTypoAscender`, `sTypoDescender`, `sTypoLineGap`, `usWinAscent`, `usWinDescent`, `xAvgCharWidth`, `sxHeight`, `sCapHeight`, `fsSelection`), `name`, `maxp`, `post`
-   - `cmap` (Format 4, 12, 0) + `hmtx` — computes a **frequency-weighted English + Spanish average advance width** across real prose characters instead of relying on OpenType v3's noisy `xAvgCharWidth`.
+   - `head` (`unitsPerEm`), `hhea` (`ascender`, `descender`, `lineGap`, `numberOfHMetrics`), `OS/2` (`sTypoAscender`, `sTypoDescender`, `sTypoLineGap`, `usWinAscent`, `usWinDescent`, `xAvgCharWidth`, `sxHeight`, `sCapHeight`, `fsSelection`), `name`, `maxp`, `post`, and **`fvar`** (variable font variation axes: `wght`, `wdth`, `opsz`, `slnt`, `ital`, etc.)
+   - `cmap` (Format 4, 12, 0) + `hmtx` — computes a **charset-weighted average advance width** across selectable language frequency presets (`en-es`, `latin-ext`, `cjk`) instead of relying on OpenType v3's noisy `xAvgCharWidth`.
 3. **CSS Fonts Level 4 formula** (matches Next.js `next/font`, Capsize, and Chrome's font-metric override model):
 
 ```text
@@ -103,13 +103,111 @@ npx github:roier/tipo ./path/to/Font.woff2 \
 | `--fallback <name>` | `-f` | System fallback profile (defaults to auto-recommended based on font category & width) |
 | `--name <family>` | `-n` | Override the primary `@font-face` `font-family` name |
 | `--src <url>` | `-s` | Font URL used in `@font-face` `src` and `<link rel="preload">` |
-| `--weight <value>` | | Override CSS `font-weight` (defaults to weight parsed from `OS/2` / `name`) |
+| `--charset <preset>` | `-c` | Character frequency weighting preset: `en-es` (default), `latin-ext`, or `cjk` |
+| `--format <type>` | | Output format: `css` (default), `tailwind` (Tailwind CSS v4 `@theme`), or `panda` (Panda CSS `tokens.fonts`) |
+| `--weight <value>` | | Override CSS `font-weight` (defaults to `fvar` `wght` range `<min> <max>` for variable fonts or parsed `OS/2` weight) |
 | `--style <value>` | | Override CSS `font-style` (`normal`, `italic`, or `oblique`) |
 | `--display <value>` | | CSS `font-display` value (default: `swap`) |
-| `--out <file>` | `-o` | Write generated CSS (or JSON) directly to disk |
-| `--json` | | Emit structured JSON with raw metrics, overrides, comparison deltas, CLS estimate, CSS, and preload tag |
+| `--out <file>` | `-o` | Write generated CSS, tokens, or JSON directly to disk |
+| `--json` | | Emit structured JSON with raw metrics, `fvar` axes, charset metadata, overrides, comparison deltas, CLS estimate, CSS, and preload tag |
 | `--no-comments` | | Omit header metric comments from generated CSS |
 | `--help` | `-h` | Display CLI help |
+
+---
+
+## Variable Fonts (`fvar`), Charset Weighting & Token Exporters
+
+### Variable Font (`fvar`) Support
+
+Tipo parses the OpenType `fvar` table directly from `.ttf`, `.otf`, `.woff`, and `.woff2` binaries, exposing every variation axis (`wght`, `wdth`, `opsz`, `slnt`, `ital`, etc.) with exact Fixed 16.16 `minValue`, `defaultValue`, and `maxValue` coordinates on `font.variable`.
+
+When a `wght` axis is present and no explicit `--weight` / `fontWeight` override is supplied, Tipo automatically emits the CSS weight range in `@font-face`:
+
+```css
+@font-face {
+  font-family: 'Brand Variable';
+  src: url('/fonts/brand-variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+```
+
+### Language & Charset Weighting (`--charset`)
+
+Select the character frequency distribution that matches your product copy:
+
+- **`en-es`** *(default)* — Blended English + Spanish prose including accented vowels (`áéíóúñ`).
+- **`latin-ext`** — Pan-European Latin Extended diacritics (German, French, Portuguese, Spanish, Polish) with higher noun capitalization.
+- **`cjk`** — Mixed CJK (Han/Kanji, Hiragana, Hangul) + bilingual UI Latin/numeral weighting.
+
+```bash
+npx github:roier/tipo ./fonts/BrandSans.woff2 --charset latin-ext --json
+```
+
+### Tailwind CSS v4 & Panda CSS Exporters (`--format`)
+
+Generate framework-ready theme tokens alongside your zero-CLS `@font-face` rules:
+
+```bash
+# Tailwind CSS v4 (@theme block ready for app.css)
+npx github:roier/tipo ./fonts/BrandSans.woff2 --name "Brand Sans" --format tailwind
+
+# Panda CSS (tokens.fonts snippet ready for panda.config.ts)
+npx github:roier/tipo ./fonts/BrandSans.woff2 --name "Brand Sans" --format panda
+```
+
+**Tailwind CSS v4 output snippet:**
+
+```css
+@theme {
+  --font-brand-sans: "Brand Sans", "Brand Sans Fallback", sans-serif;
+}
+```
+
+**Panda CSS output snippet:**
+
+```ts
+tokens: {
+  fonts: {
+    'brand-sans': {
+      value: ['"Brand Sans"', '"Brand Sans Fallback"', 'sans-serif'],
+    },
+  },
+}
+```
+
+---
+
+## Zero-Config Vite Plugin (`tipo/vite`)
+
+Import the zero-dependency Vite plugin from `tipo/vite` (`@roier/tipo/vite`) to analyze local `.woff2`, `.woff`, `.ttf`, and `.otf` files at dev/build time and expose them as a virtual CSS module (`virtual:tipo-fonts.css`) with HMR support:
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite';
+import { tipoPlugin } from 'tipo/vite';
+
+export default defineConfig({
+  plugins: [
+    tipoPlugin({
+      fonts: [
+        { path: 'public/fonts/brand-sans.woff2', fontFamily: 'Brand Sans' },
+        { path: 'public/fonts/editorial.woff2', fontFamily: 'Editorial', fallback: 'Georgia' },
+      ],
+      charset: 'en-es',      // 'en-es' | 'latin-ext' | 'cjk'
+      format: 'tailwind',    // 'css' | 'tailwind' | 'panda'
+    }),
+  ],
+});
+```
+
+Then import the virtual stylesheet once in your app entry:
+
+```ts
+// src/main.ts
+import 'virtual:tipo-fonts.css';
+```
 
 ---
 
@@ -124,14 +222,15 @@ npm install github:roier/tipo
 ### Browser Drag-and-Drop Example
 
 ```ts
-import { parseFont, generateFallbackCss } from 'tipo';
+import { analyzeFontBuffer, generateFallbackCss } from 'tipo';
 
 async function handleFontUpload(file: File) {
   const buffer = await file.arrayBuffer();
-  const metrics = parseFont(buffer);
+  const metrics = analyzeFontBuffer(buffer, { charset: 'en-es' });
 
   const result = generateFallbackCss(metrics, {
     fallback: 'Arial', // optional — omit to auto-recommend
+    format: 'css',     // 'css' | 'tailwind' | 'panda'
     src: `/fonts/${file.name}`,
   });
 
@@ -139,6 +238,7 @@ async function handleFontUpload(file: File) {
   console.log(result.preloadHtml);
   console.log(result.calculation.overrides);
   console.log(result.calculation.cls);
+  console.log(metrics.variable); // { isVariable, axes, weightRange }
 }
 ```
 
@@ -146,14 +246,15 @@ async function handleFontUpload(file: File) {
 
 ```ts
 import fs from 'node:fs';
-import { parseFont, calculateFallbackMetrics, generateFallbackCss } from 'tipo';
+import { analyzeFontBuffer, calculateFallbackMetrics, generateFallbackCss } from 'tipo';
 
 const bytes = fs.readFileSync('./public/fonts/brand-sans.woff2');
-const font = parseFont(bytes);
+const font = analyzeFontBuffer(bytes, { charset: 'latin-ext' });
 const calc = calculateFallbackMetrics(font, 'Helvetica Neue');
 const output = generateFallbackCss(calc, {
   fontFamily: 'Brand Sans',
   src: '/fonts/brand-sans.woff2',
+  format: 'tailwind',
 });
 
 console.log(output.fontFamilyStack);

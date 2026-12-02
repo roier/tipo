@@ -2,9 +2,12 @@ import { unzlibSync } from 'fflate';
 import { BinaryReader, toUint8Array } from './reader.js';
 import { decodeWoff2, normalizeWoff2Hmtx } from './woff2.js';
 import {
+  CharsetPreset,
   CharWidthSample,
   FontFormat,
   FontStyle,
+  FontVariationAxis,
+  FvarTableMetrics,
   HeadTableMetrics,
   HheaTableMetrics,
   NameTableMetrics,
@@ -12,7 +15,10 @@ import {
   ParsedFontMetrics,
   ParseFontOptions,
   TipoError,
+  VariableFontMetrics,
 } from './types.js';
+
+export const CHARSET_PRESETS: readonly CharsetPreset[] = ['en-es', 'latin-ext', 'cjk'];
 
 /**
  * Blended English + Spanish web-copy character frequency table (weights sum to 1.000).
@@ -72,7 +78,183 @@ export const EN_ES_CHAR_FREQUENCIES: ReadonlyArray<readonly [string, number]> = 
   ['O', 0.002],
 ];
 
-const TOTAL_CORPUS_WEIGHT = EN_ES_CHAR_FREQUENCIES.reduce((acc, [, w]) => acc + w, 0);
+/**
+ * Pan-European Latin Extended character frequency table (weights sum to 1.000).
+ * Balances German, French, Portuguese, Spanish, and Polish prose distributions,
+ * including higher noun capitalization and European diacritics.
+ */
+export const LATIN_EXT_CHAR_FREQUENCIES: ReadonlyArray<readonly [string, number]> = [
+  [' ', 0.148],
+  // Lowercase a-z (72.7%)
+  ['e', 0.098],
+  ['n', 0.06],
+  ['i', 0.056],
+  ['a', 0.054],
+  ['r', 0.052],
+  ['s', 0.049],
+  ['t', 0.046],
+  ['o', 0.04],
+  ['u', 0.031],
+  ['d', 0.03],
+  ['l', 0.028],
+  ['c', 0.026],
+  ['m', 0.023],
+  ['g', 0.018],
+  ['p', 0.017],
+  ['h', 0.016],
+  ['b', 0.014],
+  ['z', 0.013],
+  ['k', 0.012],
+  ['w', 0.011],
+  ['f', 0.01],
+  ['v', 0.008],
+  ['y', 0.006],
+  ['j', 0.004],
+  ['q', 0.003],
+  ['x', 0.002],
+  // Pan-European Latin Extended diacritics (6.5%: FR/ES/PT/DE/PL)
+  ['é', 0.008],
+  ['è', 0.004],
+  ['ê', 0.002],
+  ['à', 0.004],
+  ['ç', 0.003],
+  ['ô', 0.002],
+  ['á', 0.004],
+  ['í', 0.003],
+  ['ó', 0.003],
+  ['ú', 0.002],
+  ['ñ', 0.002],
+  ['ã', 0.003],
+  ['õ', 0.002],
+  ['ä', 0.004],
+  ['ö', 0.003],
+  ['ü', 0.004],
+  ['ß', 0.003],
+  ['ł', 0.002],
+  ['ą', 0.0015],
+  ['ę', 0.0015],
+  ['ś', 0.001],
+  ['ć', 0.001],
+  ['ż', 0.001],
+  ['ń', 0.001],
+  // Uppercase A-Z (6.0% — reflects German noun capitalization and European headings)
+  ['S', 0.006],
+  ['D', 0.005],
+  ['B', 0.005],
+  ['K', 0.004],
+  ['G', 0.004],
+  ['M', 0.004],
+  ['A', 0.004],
+  ['E', 0.004],
+  ['W', 0.004],
+  ['P', 0.004],
+  ['T', 0.004],
+  ['C', 0.003],
+  ['R', 0.003],
+  ['V', 0.003],
+  ['L', 0.003],
+];
+
+/**
+ * Mixed CJK + Latin proportional fallback frequency table for bilingual UIs (weights sum to 1.000).
+ * Combines common Han/Kanji ideographs, Japanese kana, Hangul, and CJK punctuation (52%)
+ * with bilingual UI Latin tokens, numerals, and acronyms (48%).
+ */
+export const CJK_CHAR_FREQUENCIES: ReadonlyArray<readonly [string, number]> = [
+  // Common Han / Kanji ideographs (30.0%)
+  ['的', 0.03],
+  ['一', 0.025],
+  ['是', 0.022],
+  ['不', 0.02],
+  ['了', 0.02],
+  ['人', 0.02],
+  ['在', 0.018],
+  ['有', 0.018],
+  ['中', 0.018],
+  ['国', 0.016],
+  ['大', 0.016],
+  ['上', 0.015],
+  ['日', 0.016],
+  ['本', 0.016],
+  ['年', 0.015],
+  ['月', 0.015],
+  // Common Japanese Hiragana (16.0%)
+  ['の', 0.02],
+  ['に', 0.018],
+  ['は', 0.018],
+  ['を', 0.016],
+  ['た', 0.016],
+  ['が', 0.015],
+  ['で', 0.015],
+  ['て', 0.014],
+  ['と', 0.014],
+  ['し', 0.014],
+  // Common Hangul & CJK punctuation (6.0%)
+  ['이', 0.012],
+  ['다', 0.012],
+  ['의', 0.012],
+  ['、', 0.012],
+  ['。', 0.012],
+  // Bilingual UI Latin + numerals + scarce inter-word spaces (48.0%)
+  [' ', 0.04],
+  ['0', 0.018],
+  ['1', 0.016],
+  ['2', 0.014],
+  ['3', 0.012],
+  ['4', 0.01],
+  ['5', 0.012],
+  ['6', 0.01],
+  ['7', 0.01],
+  ['8', 0.009],
+  ['9', 0.009],
+  ['e', 0.025],
+  ['a', 0.02],
+  ['o', 0.018],
+  ['i', 0.018],
+  ['n', 0.017],
+  ['r', 0.016],
+  ['s', 0.016],
+  ['t', 0.016],
+  ['l', 0.012],
+  ['c', 0.011],
+  ['u', 0.01],
+  ['d', 0.01],
+  ['m', 0.009],
+  ['p', 0.008],
+  ['g', 0.007],
+  ['h', 0.007],
+  ['A', 0.012],
+  ['S', 0.011],
+  ['C', 0.01],
+  ['M', 0.01],
+  ['P', 0.01],
+  ['T', 0.01],
+  ['E', 0.009],
+  ['I', 0.009],
+  ['N', 0.008],
+  ['O', 0.008],
+  ['R', 0.007],
+  ['D', 0.006],
+];
+
+export const CHARSET_FREQUENCY_TABLES: Readonly<
+  Record<CharsetPreset, ReadonlyArray<readonly [string, number]>>
+> = {
+  'en-es': EN_ES_CHAR_FREQUENCIES,
+  'latin-ext': LATIN_EXT_CHAR_FREQUENCIES,
+  cjk: CJK_CHAR_FREQUENCIES,
+};
+
+function resolveCharsetPreset(charset: CharsetPreset | undefined): CharsetPreset {
+  if (charset === undefined) return 'en-es';
+  if (charset === 'en-es' || charset === 'latin-ext' || charset === 'cjk') {
+    return charset;
+  }
+  throw new TipoError(
+    'INVALID_OPTION',
+    `Unsupported charset preset "${String(charset)}". Supported presets: ${CHARSET_PRESETS.join(', ')}`,
+  );
+}
 
 const SFNT_TTF_SCALER = 0x00010000;
 const SFNT_TRUE_SCALER = 0x74727565; // 'true'
@@ -207,7 +389,17 @@ function extractWoff1Tables(
   }
 
   // Only decompress tables we actually inspect for metrics to stay fast and memory-efficient.
-  const REQUIRED_OR_USEFUL = new Set(['head', 'hhea', 'OS/2', 'name', 'cmap', 'hmtx', 'maxp', 'post']);
+  const REQUIRED_OR_USEFUL = new Set([
+    'head',
+    'hhea',
+    'OS/2',
+    'name',
+    'cmap',
+    'hmtx',
+    'maxp',
+    'post',
+    'fvar',
+  ]);
   const inflate = customInflate ?? ((data: Uint8Array) => unzlibSync(data));
 
   const tables = new Map<string, Uint8Array>();
@@ -312,6 +504,91 @@ function parsePostFixedPitch(bytes: Uint8Array | undefined): boolean {
   const reader = new BinaryReader(bytes);
   reader.seek(12);
   return reader.readUint32() !== 0;
+}
+
+function readFixed16_16(reader: BinaryReader): number {
+  const raw = reader.readInt32();
+  return Math.round((raw / 65536) * 10000) / 10000;
+}
+
+/**
+ * Parses the OpenType `fvar` (Font Variations) table to extract variation axes
+ * (`wght`, `wdth`, `opsz`, `slnt`, `ital`, etc.) with Fixed 16.16 coordinate ranges.
+ */
+function parseFvar(bytes: Uint8Array | undefined): FvarTableMetrics | null {
+  if (!bytes || bytes.byteLength < 16) return null;
+  const reader = new BinaryReader(bytes);
+  const majorVersion = reader.readUint16();
+  const minorVersion = reader.readUint16();
+  const axesArrayOffset = reader.readUint16();
+  const _reserved = reader.readUint16();
+  const axesCount = reader.readUint16();
+  const axisSize = reader.readUint16();
+  // instanceCount(2), instanceSize(2) follow at bytes 12..15
+
+  if (axesCount === 0 || axisSize < 20) {
+    return {
+      majorVersion,
+      minorVersion,
+      axesCount,
+      axisSize,
+      axes: [],
+    };
+  }
+
+  const axes: FontVariationAxis[] = [];
+  for (let i = 0; i < axesCount; i += 1) {
+    const recordStart = axesArrayOffset + i * axisSize;
+    if (recordStart + 20 > reader.length) break;
+    reader.seek(recordStart);
+    const tag = reader.readTag();
+    const minValue = readFixed16_16(reader);
+    const defaultValue = readFixed16_16(reader);
+    const maxValue = readFixed16_16(reader);
+    const flags = reader.readUint16();
+    const axisNameID = reader.readUint16();
+
+    axes.push({
+      tag,
+      minValue,
+      defaultValue,
+      maxValue,
+      flags,
+      axisNameID,
+    });
+  }
+
+  return {
+    majorVersion,
+    minorVersion,
+    axesCount,
+    axisSize,
+    axes,
+  };
+}
+
+function buildVariableFontMetrics(fvar: FvarTableMetrics | null): VariableFontMetrics {
+  if (!fvar || fvar.axes.length === 0) {
+    return {
+      isVariable: false,
+      axes: [],
+    };
+  }
+
+  const wghtAxis = fvar.axes.find((axis) => axis.tag === 'wght');
+  const weightRange: [number, number] | undefined =
+    wghtAxis && Number.isFinite(wghtAxis.minValue) && Number.isFinite(wghtAxis.maxValue)
+      ? [
+          Math.min(wghtAxis.minValue, wghtAxis.maxValue),
+          Math.max(wghtAxis.minValue, wghtAxis.maxValue),
+        ]
+      : undefined;
+
+  return {
+    isVariable: true,
+    axes: fvar.axes,
+    ...(weightRange ? { weightRange } : {}),
+  };
 }
 
 function parseOs2(bytes: Uint8Array | undefined): Os2TableMetrics | null {
@@ -652,8 +929,11 @@ function computeCharWidthSample(
   numberOfHMetrics: number,
   os2: Os2TableMetrics | null,
   unitsPerEm: number,
+  charset: CharsetPreset = 'en-es',
 ): { sample: CharWidthSample; inferredMonospace: boolean } {
-  const codePoints = EN_ES_CHAR_FREQUENCIES.map(([ch]) => ch.codePointAt(0)!);
+  const frequencyTable = CHARSET_FREQUENCY_TABLES[charset];
+  const totalCorpusWeight = frequencyTable.reduce((acc, [, w]) => acc + w, 0);
+  const codePoints = frequencyTable.map(([ch]) => ch.codePointAt(0)!);
   const cmap = parseCmapGlyphMap(cmapBytes, codePoints);
   const widths = parseHmtxAdvanceWidths(hmtxBytes, numberOfHMetrics);
 
@@ -667,7 +947,7 @@ function computeCharWidthSample(
   let upperCount = 0;
   const distinctAsciiWidths = new Set<number>();
 
-  for (const [ch, weight] of EN_ES_CHAR_FREQUENCIES) {
+  for (const [ch, weight] of frequencyTable) {
     const cp = ch.codePointAt(0)!;
     const glyphId = cmap.get(cp);
     if (glyphId === undefined) continue;
@@ -696,16 +976,23 @@ function computeCharWidthSample(
     distinctAsciiWidths.size === 1 &&
     (spaceWidth === null || distinctAsciiWidths.has(spaceWidth));
 
-  const coverageRatio = Math.min(1, totalWeight / TOTAL_CORPUS_WEIGHT);
+  const coverageRatio = Math.min(1, totalCorpusWeight > 0 ? totalWeight / totalCorpusWeight : 0);
+  const cmapMethod: CharWidthSample['method'] =
+    charset === 'latin-ext'
+      ? 'cmap-hmtx-latin-ext'
+      : charset === 'cjk'
+        ? 'cmap-hmtx-cjk'
+        : 'cmap-hmtx-en-es';
 
-  // Require at least 35% corpus weight coverage (e.g. handles Latin subsets while rejecting icon/symbol fonts)
+  // Require at least 35% corpus weight coverage (handles Latin subsets and CJK bilingual fonts while rejecting icon fonts)
   if (coverageRatio >= 0.35 && sampleSize >= 10) {
     return {
       sample: {
+        charset,
         weightedAvgWidth: Number((weightedSum / totalWeight).toFixed(2)),
         coverage: Number(coverageRatio.toFixed(4)),
         sampleSize,
-        method: 'cmap-hmtx-en-es',
+        method: cmapMethod,
         spaceWidth,
         avgLowerWidth: lowerCount > 0 ? Number((lowerSum / lowerCount).toFixed(2)) : null,
         avgUpperWidth: upperCount > 0 ? Number((upperSum / upperCount).toFixed(2)) : null,
@@ -717,6 +1004,7 @@ function computeCharWidthSample(
   if (os2 && os2.xAvgCharWidth > 0) {
     return {
       sample: {
+        charset,
         weightedAvgWidth: os2.xAvgCharWidth,
         coverage: Number(coverageRatio.toFixed(4)),
         sampleSize,
@@ -731,6 +1019,7 @@ function computeCharWidthSample(
 
   return {
     sample: {
+      charset,
       weightedAvgWidth: Number((unitsPerEm * 0.45).toFixed(2)),
       coverage: Number(coverageRatio.toFixed(4)),
       sampleSize,
@@ -835,6 +1124,7 @@ export function parseFont(
 ): ParsedFontMetrics {
   const bytes = toUint8Array(input);
   const format = detectFontFormat(bytes);
+  const charset = resolveCharsetPreset(options.charset);
 
   let tables: Map<string, Uint8Array>;
   let presentTables: string[];
@@ -875,6 +1165,8 @@ export function parseFont(
   const os2 = parseOs2(tables.get('OS/2'));
   const name = parseName(tables.get('name'));
   const isFixedPitch = parsePostFixedPitch(tables.get('post'));
+  const fvar = parseFvar(tables.get('fvar'));
+  const variable = buildVariableFontMetrics(fvar);
 
   let hmtxBytes = tables.get('hmtx');
   if (format === 'woff2' && woff2HmtxEntry) {
@@ -887,6 +1179,7 @@ export function parseFont(
     hhea.numberOfHMetrics,
     os2,
     head.unitsPerEm,
+    charset,
   );
 
   // Per CSS Fonts Level 4 / Capsize / Next.js font-fallbacks:
@@ -913,6 +1206,7 @@ export function parseFont(
 
   return {
     format,
+    charset,
     family: name.fontFamily,
     subfamily: name.fontSubfamily,
     fullName: name.fullName,
@@ -931,14 +1225,28 @@ export function parseFont(
     xAvgCharWidth: os2?.xAvgCharWidth ?? null,
     weightedAvgCharWidth: charWidthSample.weightedAvgWidth,
     charWidthSample,
+    variable,
     tables: {
       head,
       hhea,
       os2,
       name,
+      fvar,
       numGlyphs,
       isFixedPitch,
       presentTables,
     },
   };
+}
+
+/**
+ * Analyzes a binary font buffer (.ttf, .otf, .woff, or .woff2) and extracts real OpenType
+ * metrics, variation axes (`fvar`), and charset-weighted advance widths.
+ * Alias for `parseFont`.
+ */
+export function analyzeFontBuffer(
+  input: ArrayBuffer | ArrayBufferView,
+  options: ParseFontOptions = {},
+): ParsedFontMetrics {
+  return parseFont(input, options);
 }

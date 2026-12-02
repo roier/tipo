@@ -1,4 +1,10 @@
-import { FallbackFontName, FallbackFontProfile, ParsedFontMetrics, TipoError } from './types.js';
+import {
+  CharsetPreset,
+  FallbackFontName,
+  FallbackFontProfile,
+  ParsedFontMetrics,
+  TipoError,
+} from './types.js';
 
 /**
  * Verified OpenType metric profiles for major cross-platform system fallback fonts.
@@ -22,6 +28,11 @@ export const FALLBACK_FONTS: Readonly<Record<FallbackFontName, FallbackFontProfi
     xHeight: 1062,
     xAvgCharWidth: 904,
     weightedAvgCharWidth: 938.4,
+    charsetAvgCharWidth: {
+      'en-es': 938.4,
+      'latin-ext': 957.03,
+      cjk: 1072.9,
+    },
     platforms: ['Windows', 'macOS', 'iOS', 'Linux (Liberation Sans)'],
   },
   'Helvetica Neue': {
@@ -37,6 +48,11 @@ export const FALLBACK_FONTS: Readonly<Record<FallbackFontName, FallbackFontProfi
     xHeight: 517,
     xAvgCharWidth: 449,
     weightedAvgCharWidth: 466.1,
+    charsetAvgCharWidth: {
+      'en-es': 466.1,
+      'latin-ext': 475.4,
+      cjk: 532.9,
+    },
     platforms: ['macOS', 'iOS'],
   },
   'Times New Roman': {
@@ -52,6 +68,11 @@ export const FALLBACK_FONTS: Readonly<Record<FallbackFontName, FallbackFontProfi
     xHeight: 916,
     xAvgCharWidth: 819,
     weightedAvgCharWidth: 846.69,
+    charsetAvgCharWidth: {
+      'en-es': 846.69,
+      'latin-ext': 867.63,
+      cjk: 985.37,
+    },
     platforms: ['Windows', 'macOS', 'iOS', 'Linux (Liberation Serif)'],
   },
   Georgia: {
@@ -67,6 +88,11 @@ export const FALLBACK_FONTS: Readonly<Record<FallbackFontName, FallbackFontProfi
     xHeight: 986,
     xAvgCharWidth: 913,
     weightedAvgCharWidth: 944.0,
+    charsetAvgCharWidth: {
+      'en-es': 944.0,
+      'latin-ext': 967.3,
+      cjk: 1098.6,
+    },
     platforms: ['Windows', 'macOS', 'iOS'],
   },
   Roboto: {
@@ -82,6 +108,11 @@ export const FALLBACK_FONTS: Readonly<Record<FallbackFontName, FallbackFontProfi
     xHeight: 1082,
     xAvgCharWidth: 911,
     weightedAvgCharWidth: 945.6,
+    charsetAvgCharWidth: {
+      'en-es': 945.6,
+      'latin-ext': 964.4,
+      cjk: 1081.1,
+    },
     platforms: ['Android', 'ChromeOS', 'Linux'],
   },
   Verdana: {
@@ -97,6 +128,11 @@ export const FALLBACK_FONTS: Readonly<Record<FallbackFontName, FallbackFontProfi
     xHeight: 1117,
     xAvgCharWidth: 1091,
     weightedAvgCharWidth: 1132.5,
+    charsetAvgCharWidth: {
+      'en-es': 1132.5,
+      'latin-ext': 1155.0,
+      cjk: 1294.8,
+    },
     platforms: ['Windows', 'macOS'],
   },
   'Courier New': {
@@ -112,6 +148,11 @@ export const FALLBACK_FONTS: Readonly<Record<FallbackFontName, FallbackFontProfi
     xHeight: 866,
     xAvgCharWidth: 1229,
     weightedAvgCharWidth: 1229,
+    charsetAvgCharWidth: {
+      'en-es': 1229,
+      'latin-ext': 1229,
+      cjk: 1229,
+    },
     platforms: ['Windows', 'macOS', 'iOS', 'Linux (Liberation Mono)'],
   },
 };
@@ -159,6 +200,30 @@ export function resolveFallbackProfile(
 }
 
 /**
+ * Returns the calibrated weighted average character advance width for a fallback profile
+ * under the requested charset preset (falling back to scaled `weightedAvgCharWidth`).
+ */
+export function getFallbackAvgCharWidth(
+  profile: FallbackFontProfile,
+  charset: CharsetPreset = 'en-es',
+): number {
+  const explicit = profile.charsetAvgCharWidth?.[charset];
+  if (explicit !== undefined && explicit > 0) {
+    return explicit;
+  }
+  if (charset === 'en-es' || profile.category === 'monospace') {
+    return profile.weightedAvgCharWidth;
+  }
+  // Proportional fallback calibration factors when a custom FallbackFontProfile
+  // doesn't supply explicit charsetAvgCharWidth values.
+  if (charset === 'latin-ext') {
+    return Number((profile.weightedAvgCharWidth * 1.02).toFixed(2));
+  }
+  // CJK/Latin bilingual UI distribution has fewer spaces and more numerals/uppercase
+  return Number((profile.weightedAvgCharWidth * 1.143).toFixed(2));
+}
+
+/**
  * Recommends the best built-in system fallback font for a parsed web font
  * based on its classification and horizontal width proximity.
  */
@@ -167,14 +232,17 @@ export function recommendFallback(font: ParsedFontMetrics): FallbackFontProfile 
     return FALLBACK_FONTS['Courier New'];
   }
 
+  const charset = font.charset ?? 'en-es';
   const webWidthRatio = font.weightedAvgCharWidth / font.unitsPerEm;
 
   if (font.category === 'serif') {
     const tnr = FALLBACK_FONTS['Times New Roman'];
     const georgia = FALLBACK_FONTS.Georgia;
-    const tnrDiff = Math.abs(webWidthRatio / (tnr.weightedAvgCharWidth / tnr.unitsPerEm) - 1);
+    const tnrDiff = Math.abs(
+      webWidthRatio / (getFallbackAvgCharWidth(tnr, charset) / tnr.unitsPerEm) - 1,
+    );
     const geoDiff = Math.abs(
-      webWidthRatio / (georgia.weightedAvgCharWidth / georgia.unitsPerEm) - 1,
+      webWidthRatio / (getFallbackAvgCharWidth(georgia, charset) / georgia.unitsPerEm) - 1,
     );
     return geoDiff < tnrDiff ? georgia : tnr;
   }
@@ -182,7 +250,7 @@ export function recommendFallback(font: ParsedFontMetrics): FallbackFontProfile 
   // For sans-serif, prefer Arial (highest cross-OS coverage); use Verdana only for notably wide designs.
   const arial = FALLBACK_FONTS.Arial;
   const verdana = FALLBACK_FONTS.Verdana;
-  const arialAdjust = webWidthRatio / (arial.weightedAvgCharWidth / arial.unitsPerEm);
+  const arialAdjust = webWidthRatio / (getFallbackAvgCharWidth(arial, charset) / arial.unitsPerEm);
   if (arialAdjust > 1.15) {
     return verdana;
   }

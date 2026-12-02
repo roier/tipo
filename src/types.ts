@@ -1,5 +1,9 @@
 export type FontFormat = 'ttf' | 'otf' | 'woff' | 'woff2';
 
+export type OutputFormat = 'css' | 'tailwind' | 'panda';
+
+export type CharsetPreset = 'en-es' | 'latin-ext' | 'cjk';
+
 export type FontStyle = 'normal' | 'italic' | 'oblique';
 
 export type GenericFontFamily = 'sans-serif' | 'serif' | 'monospace' | 'system-ui';
@@ -20,7 +24,8 @@ export type TipoErrorCode =
   | 'CORRUPT_TABLE'
   | 'MISSING_TABLE'
   | 'DECOMPRESSION_FAILED'
-  | 'UNKNOWN_FALLBACK';
+  | 'UNKNOWN_FALLBACK'
+  | 'INVALID_OPTION';
 
 export class TipoError extends Error {
   readonly code: TipoErrorCode;
@@ -76,15 +81,51 @@ export interface NameTableMetrics {
   version: string | null;
 }
 
+export interface FontVariationAxis {
+  /** 4-character OpenType axis tag (e.g. 'wght', 'wdth', 'opsz', 'slnt', 'ital') */
+  tag: string;
+  /** Minimum axis coordinate (OpenType Fixed 16.16) */
+  minValue: number;
+  /** Default axis coordinate (OpenType Fixed 16.16) */
+  defaultValue: number;
+  /** Maximum axis coordinate (OpenType Fixed 16.16) */
+  maxValue: number;
+  /** OpenType axis flags (bit 0 = HIDDEN_AXIS) */
+  flags: number;
+  /** Name table ID for the human-readable axis name */
+  axisNameID: number;
+}
+
+export interface FvarTableMetrics {
+  majorVersion: number;
+  minorVersion: number;
+  axesCount: number;
+  axisSize: number;
+  axes: FontVariationAxis[];
+}
+
+export interface VariableFontMetrics {
+  isVariable: boolean;
+  axes: FontVariationAxis[];
+  weightRange?: [number, number];
+}
+
 export interface CharWidthSample {
-  /** Weighted average advance width in font design units (English + Spanish frequency distribution) */
+  /** Character frequency preset used for weighted width calculation */
+  charset: CharsetPreset;
+  /** Weighted average advance width in font design units */
   weightedAvgWidth: number;
   /** Fraction of weighted character corpus found in font cmap (0..1) */
   coverage: number;
   /** Number of distinct characters measured */
   sampleSize: number;
   /** Strategy used to compute the average character width */
-  method: 'cmap-hmtx-en-es' | 'os2-xAvgCharWidth' | 'unitsPerEm-fallback';
+  method:
+    | 'cmap-hmtx-en-es'
+    | 'cmap-hmtx-latin-ext'
+    | 'cmap-hmtx-cjk'
+    | 'os2-xAvgCharWidth'
+    | 'unitsPerEm-fallback';
   /** Space character (U+0020) advance width in font units, if present */
   spaceWidth: number | null;
   /** Average lowercase a-z width in font units, if available */
@@ -98,6 +139,7 @@ export interface ParsedFontTables {
   hhea: HheaTableMetrics;
   os2: Os2TableMetrics | null;
   name: NameTableMetrics;
+  fvar: FvarTableMetrics | null;
   numGlyphs: number;
   isFixedPitch: boolean;
   presentTables: string[];
@@ -105,6 +147,8 @@ export interface ParsedFontTables {
 
 export interface ParsedFontMetrics {
   format: FontFormat;
+  /** Active character frequency preset used during metric analysis */
+  charset: CharsetPreset;
   family: string;
   subfamily: string;
   fullName: string;
@@ -128,6 +172,8 @@ export interface ParsedFontMetrics {
   /** Primary average character advance width used for size-adjust */
   weightedAvgCharWidth: number;
   charWidthSample: CharWidthSample;
+  /** Variable font variation axis summary parsed from the OpenType fvar table */
+  variable?: VariableFontMetrics;
   tables: ParsedFontTables;
 }
 
@@ -144,8 +190,10 @@ export interface FallbackFontProfile {
   capHeight: number;
   xHeight: number;
   xAvgCharWidth: number;
-  /** Weighted average advance width using Tipo's EN/ES frequency corpus */
+  /** Weighted average advance width using Tipo's default EN/ES frequency corpus */
   weightedAvgCharWidth: number;
+  /** Optional charset-specific calibrated weighted average advance widths */
+  charsetAvgCharWidth?: Readonly<Partial<Record<CharsetPreset, number>>>;
   platforms: string[];
 }
 
@@ -202,6 +250,7 @@ export interface ClsEstimate {
 }
 
 export interface FallbackCalculationResult {
+  charset: CharsetPreset;
   font: ParsedFontMetrics;
   fallback: FallbackFontProfile;
   overrides: FallbackOverrides;
@@ -210,6 +259,8 @@ export interface FallbackCalculationResult {
 }
 
 export interface ParseFontOptions {
+  /** Character frequency weighting preset (defaults to 'en-es') */
+  charset?: CharsetPreset;
   /** Optional custom Brotli decompressor for WOFF2 (defaults to built-in pure-JS decoder) */
   decompressBrotli?: (data: Uint8Array) => Uint8Array;
   /** Optional custom zlib decompressor for WOFF 1.0 (defaults to built-in pure-JS decoder) */
@@ -225,9 +276,16 @@ export interface GenerateCssOptions {
   fallbackFamilyName?: string;
   /** URL for the primary @font-face src and <link rel="preload"> snippet */
   src?: string;
-  /** Explicit CSS @font-face format override */
-  format?: FontFormat;
-  /** CSS font-weight descriptor (defaults to parsed font weight) */
+  /**
+   * Output syntax format: 'css' (default), 'tailwind' (Tailwind CSS v4 @theme),
+   * or 'panda' (Panda CSS tokens.fonts snippet).
+   * Also accepts a legacy binary FontFormat ('ttf' | 'otf' | 'woff' | 'woff2') for v1.0
+   * compatibility; prefer `fontFormat` when overriding the binary @font-face format().
+   */
+  format?: OutputFormat | FontFormat;
+  /** Explicit CSS @font-face binary format override ('ttf' | 'otf' | 'woff' | 'woff2') */
+  fontFormat?: FontFormat;
+  /** CSS font-weight descriptor (defaults to variable wght range or parsed font weight) */
   fontWeight?: number | string;
   /** CSS font-style descriptor (defaults to parsed font style) */
   fontStyle?: FontStyle;
@@ -242,10 +300,14 @@ export interface GenerateCssOptions {
 }
 
 export interface GeneratedFallbackOutput {
+  format: OutputFormat;
+  charset: CharsetPreset;
   calculation: FallbackCalculationResult;
   css: string;
   primaryFontFaceCss: string;
   fallbackFontFaceCss: string;
   fontFamilyStack: string;
   preloadHtml: string;
+  /** Extracted theme/token block for 'tailwind' (@theme) or 'panda' (tokens.fonts) formats */
+  themeSnippet?: string;
 }

@@ -1,5 +1,6 @@
-import { recommendFallback, resolveFallbackProfile } from './fallbacks.js';
+import { getFallbackAvgCharWidth, recommendFallback, resolveFallbackProfile } from './fallbacks.js';
 import {
+  CharsetPreset,
   ClsEstimate,
   FallbackCalculationResult,
   FallbackFontName,
@@ -42,11 +43,15 @@ function normalizeWebMetrics(font: ParsedFontMetrics): NormalizedFontMetrics {
   };
 }
 
-function normalizeFallbackMetrics(fb: FallbackFontProfile): NormalizedFontMetrics {
+function normalizeFallbackMetrics(
+  fb: FallbackFontProfile,
+  charset: CharsetPreset,
+): NormalizedFontMetrics {
   const upm = fb.unitsPerEm;
   const ascent = fb.ascent / upm;
   const descent = fb.descent / upm;
   const lineGap = fb.lineGap / upm;
+  const fbAvgWidth = getFallbackAvgCharWidth(fb, charset);
   return {
     ascent: roundTo(ascent, 4),
     descent: roundTo(descent, 4),
@@ -54,7 +59,7 @@ function normalizeFallbackMetrics(fb: FallbackFontProfile): NormalizedFontMetric
     lineHeight: roundTo(ascent + Math.abs(descent) + lineGap, 4),
     capHeight: roundTo(fb.capHeight / upm, 4),
     xHeight: roundTo(fb.xHeight / upm, 4),
-    avgCharWidth: roundTo(fb.weightedAvgCharWidth / upm, 4),
+    avgCharWidth: roundTo(fbAvgWidth / upm, 4),
   };
 }
 
@@ -136,10 +141,12 @@ export function calculateFallbackMetrics(
   font: ParsedFontMetrics,
   fallback?: FallbackFontName | FallbackFontProfile | string,
 ): FallbackCalculationResult {
+  const charset: CharsetPreset = font.charset ?? 'en-es';
   const fb = fallback ? resolveFallbackProfile(fallback) : recommendFallback(font);
+  const fbAvgCharWidth = getFallbackAvgCharWidth(fb, charset);
 
   const webAvgRatio = font.weightedAvgCharWidth / font.unitsPerEm;
-  const fbAvgRatio = fb.weightedAvgCharWidth / fb.unitsPerEm;
+  const fbAvgRatio = fbAvgCharWidth / fb.unitsPerEm;
 
   const sizeAdjust = webAvgRatio / fbAvgRatio;
   const ascentOverride = font.ascent / (font.unitsPerEm * sizeAdjust);
@@ -158,7 +165,7 @@ export function calculateFallbackMetrics(
   };
 
   const webFont = normalizeWebMetrics(font);
-  const rawFallback = normalizeFallbackMetrics(fb);
+  const rawFallback = normalizeFallbackMetrics(fb, charset);
 
   const adjAscent = roundTo(ascentOverride * sizeAdjust, 4);
   const adjDescent = roundTo(-(descentOverride * sizeAdjust), 4);
@@ -171,7 +178,7 @@ export function calculateFallbackMetrics(
     lineHeight: roundTo(adjAscent + Math.abs(adjDescent) + adjLineGap, 4),
     capHeight: roundTo((fb.capHeight / fb.unitsPerEm) * sizeAdjust, 4),
     xHeight: roundTo((fb.xHeight / fb.unitsPerEm) * sizeAdjust, 4),
-    avgCharWidth: roundTo((fb.weightedAvgCharWidth / fb.unitsPerEm) * sizeAdjust, 4),
+    avgCharWidth: roundTo((fbAvgCharWidth / fb.unitsPerEm) * sizeAdjust, 4),
   };
 
   const comparison: MetricComparison = {
@@ -199,6 +206,7 @@ export function calculateFallbackMetrics(
   const cls = estimateClsReduction(comparison, overrides);
 
   return {
+    charset,
     font,
     fallback: fb,
     overrides,
