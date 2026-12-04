@@ -20,6 +20,7 @@ Planned milestones and incremental improvements for **[tipo](https://github.com/
 
 ## Guides & Practical Examples
 
+- [ ] **3-step website installation guide & interactive playground installer (`guides/install-in-your-site.md`, `README.md`, `lab.roier.systems/tipo`)** — Add a direct "Install in your site in 3 steps" walkthrough (1. place `.woff2` in `public/fonts/`, 2. add `<link rel="preload">` + generated `@font-face` overrides, 3. apply `--font-*` CSS variables and verify `CLS ≈ 0.000`) with copy-paste snippets for plain HTML, Tailwind v4, Vite, and Next.js, plus a matching pre-filled 3-step installer panel in the live playground.
 - [ ] **Google Fonts to self-hosted zero-CLS migration example (`examples/google-fonts-migration.md`)** — Walk through replacing external Google Fonts stylesheets with local `.woff2` files, Tipo-generated fallback overrides, and Chrome DevTools CLS verification.
 - [ ] **Astro & PostCSS integration guide (`guides/astro-postcss.md`)** — Document automating Tipo fallback generation in Astro projects and PostCSS build pipelines.
 - [ ] **SSR framework preload & critical CSS guide (`guides/ssr-frameworks.md`)** — Document `<link rel="preload" as="font" crossorigin>`, inlining critical `@font-face` fallback rules in Next.js, Remix, and Shopify Hydrogen, and avoiding duplicate font fetches.
