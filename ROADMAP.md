@@ -6,7 +6,7 @@ Planned milestones and incremental improvements for **[tipo](https://github.com/
 
 ## CI, Font Engine & Metric Accuracy
 
-- [ ] **GitHub Actions CI & real font binary regression tests** — Real font binary regression tests and CI-safe test guards shipped in `v1.2.0`; `.github/workflows/ci.yml` is authored locally and pending push with GitHub `workflow` OAuth scope.
+- [x] **GitHub Actions CI & real font binary regression tests** — Real font binary regression tests, CI-safe test guards, and `.github/workflows/ci.yml` (Node 20 & 22 matrix with Liberation reference fonts running `npm run check`) shipped.
 - [x] **Variable font (`fvar`) axis awareness** — Parse OpenType `fvar` tables in `src/parser.ts` to expose variation axes (`wght`, `wdth`, `opsz`, `slnt`), emit CSS `font-weight: <min> <max>` ranges automatically, and report axis coordinates in `--json` output. *(Shipped in `v1.1.0`)*
 - [x] **Configurable charset & language weighting (`--charset en-es|latin-ext|cjk`)** — Add selectable character frequency tables in `analyzeFontBuffer()` / `parseFont()` and `bin/tipo.mjs` so Latin-Extended diacritics and CJK/mixed-script typography compute accurate weighted advance widths. *(Shipped in `v1.1.0`)*
 - [x] **Expanded system fallback profiles & multi-OS cascades** — Add verified metrics for `SF Pro`, `Segoe UI`, `Liberation Sans`, and `Noto Sans` in `src/fallbacks.ts`, plus support for multi-fallback comma lists (`--fallback Arial,"Helvetica Neue"`) and arrays (`fallback: ["SF Pro", "Segoe UI", "Arial"]`). *(Shipped in `v1.2.0`)*
