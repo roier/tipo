@@ -13,7 +13,7 @@ import {
   TipoError,
 } from '../dist/index.mjs';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const SUPPORTED_EXTENSIONS = new Set(['.ttf', '.otf', '.woff', '.woff2']);
 
 const HELP_TEXT = `

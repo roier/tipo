@@ -1,26 +1,6 @@
-import { CharsetPreset, FallbackInput, FontStyle, GenericFontFamily, OutputFormat } from './index.js';
-export interface TipoViteFontEntry {
-    /** Absolute or project-relative path to a local font file (.woff2, .woff, .ttf, .otf) */
-    path: string;
-    /** Public URL used in @font-face src (defaults to `<publicBase>/<basename>`) */
-    src?: string;
-    /** Override the primary @font-face font-family name */
-    fontFamily?: string;
-    /** System fallback font name, cascade, or custom profile (defaults to auto-recommended) */
-    fallback?: FallbackInput;
-    /** Override the generated fallback @font-face font-family name */
-    fallbackFamilyName?: string;
-    /** Override CSS font-weight (defaults to variable wght range or parsed weight) */
-    fontWeight?: number | string;
-    /** Override CSS font-style */
-    fontStyle?: FontStyle;
-    /** CSS font-display descriptor (defaults to 'swap') */
-    fontDisplay?: 'swap' | 'optional' | 'fallback' | 'block' | 'auto';
-    /** Trailing generic family in the generated font-family stack */
-    genericFamily?: GenericFontFamily;
-    /** Character frequency weighting preset for this font */
-    charset?: CharsetPreset;
-}
+import { CharsetPreset, FallbackInput, OutputFormat } from './index.js';
+import { TipoNodeFontEntry } from './node-entries.js';
+export type TipoViteFontEntry = TipoNodeFontEntry;
 export interface TipoVitePluginOptions {
     /**
      * Local font files to analyze at build/dev time. Each entry can be a file path string
@@ -44,6 +24,10 @@ export interface TipoVitePluginOptions {
     charset?: CharsetPreset;
     /** Default system fallback profile or cascade when not specified per font */
     fallback?: FallbackInput;
+    /** Default CSS font-display descriptor (defaults to 'swap') */
+    fontDisplay?: 'swap' | 'optional' | 'fallback' | 'block' | 'auto';
+    /** Group multi-weight/style variants by font family using generateBatchFallbackCss (default: false) */
+    groupByFamily?: boolean;
     /** Include explanatory metric header comments in generated CSS (defaults to true) */
     includeComments?: boolean;
 }

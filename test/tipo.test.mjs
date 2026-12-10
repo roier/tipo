@@ -24,6 +24,7 @@ import {
   TipoError,
 } from '../dist/index.mjs';
 import tipoPluginDefault, { tipoPlugin } from '../dist/vite.mjs';
+import tipoPostcssDefault, { tipoPostcss } from '../dist/postcss.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -410,8 +411,9 @@ describe('Tipo — built-in fallback profiles & CSS generation', () => {
 
 describe('Tipo — CLI (bin/tipo.mjs)', () => {
   it('prints help and exits 0 on --help', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
     const stdout = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
-    assert.match(stdout, /Tipo v1\.2\.0/);
+    assert.ok(stdout.includes(`Tipo v${pkg.version}`));
     assert.match(stdout, /--dir/);
     assert.match(stdout, /--fallback/);
     assert.match(stdout, /--charset/);
@@ -898,10 +900,17 @@ describe('Tipo v1.2 — Batch directory & glob grouping mode', () => {
         { encoding: 'utf8' },
       );
 
+      const diskLiberationFonts = fs
+        .readdirSync(LIBERATION_DIR)
+        .filter((f) => /\.(ttf|otf|woff|woff2)$/i.test(f));
+
       const css = fs.readFileSync(outCss, 'utf8');
       const preload = fs.readFileSync(preloadFile, 'utf8');
 
-      assert.match(css, /Batch Zero-CLS Stylesheet \(3 families, 12 fonts\)/);
+      assert.match(
+        css,
+        new RegExp(`Batch Zero-CLS Stylesheet \\(\\d+ families, ${diskLiberationFonts.length} fonts\\)`),
+      );
       assert.match(css, /font-family:\s*'Liberation Sans';/);
       assert.match(css, /font-family:\s*'Liberation Serif';/);
       assert.match(css, /font-family:\s*'Liberation Mono';/);
@@ -914,7 +923,7 @@ describe('Tipo v1.2 — Batch directory & glob grouping mode', () => {
       assert.match(css, /--font-liberation-mono:/);
 
       const preloadLines = preload.trim().split('\n');
-      assert.equal(preloadLines.length, 12);
+      assert.equal(preloadLines.length, diskLiberationFonts.length);
       assert.ok(preloadLines.every((line) => line.includes('<link rel="preload"')));
 
       // Unexpanded glob argument via CLI --json
@@ -983,9 +992,10 @@ describe('Tipo v1.2 — Batch directory & glob grouping mode', () => {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
+      const expectedKey = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(slug) ? `${slug}:` : `'${slug}':`;
       assert.ok(
-        apiBatch.themeSnippet.includes(`'${slug}':`),
-        `Expected Panda theme snippet to contain token '${slug}'`,
+        apiBatch.themeSnippet.includes(expectedKey),
+        `Expected Panda theme snippet to contain token ${expectedKey}`,
       );
     }
   });
@@ -1061,5 +1071,167 @@ describe('Tipo v1.2 — Browser CDN bundle (dist/tipo.min.js) & CLS benchmark', 
     assert.match(benchHtml, /size-adjust/);
     assert.doesNotMatch(benchHtml, /<script[^>]+src=/i);
     assert.doesNotMatch(benchHtml, /<link[^>]+rel=["']stylesheet["']/i);
+  });
+});
+
+describe('Tipo v1.3 — PostCSS plugin (@roier/tipo/postcss) & Astro integration', () => {
+  function runPostcssMock(plugin, { cssText = '@tipo-fonts;\nbody { margin: 0; }', from = '/app/src/styles/global.css' } = {}) {
+    const atRules = [];
+    if (/@tipo-fonts\s*;/.test(cssText)) {
+      atRules.push({
+        name: 'tipo-fonts',
+        params: '',
+        source: { input: { from } },
+        replacedWith: null,
+        removed: false,
+        replaceWith(node) {
+          this.replacedWith = node;
+        },
+        remove() {
+          this.removed = true;
+        },
+      });
+    }
+    if (/@custom-tipo\s*;/.test(cssText)) {
+      atRules.push({
+        name: 'custom-tipo',
+        params: '',
+        source: { input: { from } },
+        replacedWith: null,
+        removed: false,
+        replaceWith(node) {
+          this.replacedWith = node;
+        },
+        remove() {
+          this.removed = true;
+        },
+      });
+    }
+
+    const prepended = [];
+    const root = {
+      walkAtRules(name, callback) {
+        const expected = typeof name === 'string' ? name : null;
+        for (const rule of atRules) {
+          if (expected === null || rule.name === expected) {
+            callback(rule);
+          }
+        }
+      },
+      prepend(node) {
+        prepended.push(node);
+      },
+    };
+
+    const result = {
+      opts: { from },
+      messages: [],
+    };
+
+    plugin.Once(root, {
+      postcss: {
+        parse(css, opts) {
+          return { type: 'root', css, opts };
+        },
+      },
+      result,
+    });
+
+    return { atRules, prepended, messages: result.messages };
+  }
+
+  it('expands @tipo-fonts; with multi-OS fallbacks, batch family grouping, and watch dependencies', () => {
+    assert.equal(tipoPostcssDefault, tipoPostcss);
+    assert.equal(tipoPostcss.postcss, true);
+
+    const plugin = tipoPostcss({
+      fontsDir: LIBERATION_DIR,
+      publicBase: '/fonts',
+      fallback: ['SF Pro', 'Segoe UI', 'Arial'],
+      format: 'tailwind',
+    });
+    assert.equal(plugin.postcssPlugin, 'postcss-tipo');
+
+    const { atRules, messages } = runPostcssMock(plugin);
+    assert.equal(atRules.length, 1);
+    assert.ok(atRules[0].replacedWith !== null);
+
+    const generatedCss = atRules[0].replacedWith.css;
+    assert.match(generatedCss, /Batch Zero-CLS Stylesheet/);
+    assert.match(generatedCss, /font-family:\s*'Liberation Sans';/);
+    assert.match(generatedCss, /font-family:\s*'Liberation Sans Fallback \(SF Pro\)';/);
+    assert.match(generatedCss, /@theme\s*\{/);
+    assert.match(generatedCss, /--font-liberation-sans:/);
+
+    const dirDeps = messages.filter((m) => m.type === 'dir-dependency');
+    const fileDeps = messages.filter((m) => m.type === 'dependency');
+    assert.equal(dirDeps.length, 1);
+    assert.equal(dirDeps[0].dir, LIBERATION_DIR);
+    assert.ok(fileDeps.length >= 12);
+
+    // No-op when stylesheet has no @tipo-fonts; and inject is false
+    const noOp = runPostcssMock(plugin, { cssText: 'body { color: red; }' });
+    assert.equal(noOp.atRules.length, 0);
+    assert.equal(noOp.prepended.length, 0);
+    assert.equal(noOp.messages.length, 0);
+  });
+
+  it('supports inject: true, custom atRuleName, Vite groupByFamily, and missing file errors', () => {
+    const injectPlugin = tipoPostcss({
+      fonts: [
+        {
+          path: LIBERATION_SERIF,
+          fontFamily: 'Editorial Serif',
+          fallback: 'Georgia',
+          src: '/fonts/editorial.ttf',
+        },
+      ],
+      inject: true,
+      format: 'css',
+    });
+
+    const injected = runPostcssMock(injectPlugin, { cssText: 'h1 { font-family: var(--font-editorial-serif); }' });
+    assert.equal(injected.prepended.length, 1);
+    assert.match(injected.prepended[0].css, /font-family:\s*'Editorial Serif';/);
+    assert.match(injected.prepended[0].css, /font-family:\s*'Editorial Serif Fallback';/);
+    assert.match(injected.prepended[0].css, /--font-editorial-serif:/);
+
+    const customRulePlugin = tipoPostcss({
+      fonts: [LIBERATION_SANS],
+      atRuleName: '@custom-tipo',
+    });
+    const customRun = runPostcssMock(customRulePlugin, { cssText: '@custom-tipo;\n' });
+    assert.equal(customRun.atRules.length, 1);
+    assert.ok(customRun.atRules[0].replacedWith !== null);
+    assert.match(customRun.atRules[0].replacedWith.css, /size-adjust:/);
+
+    // Missing explicit font file throws TipoError('EMPTY_INPUT')
+    const missingPlugin = tipoPostcss({
+      fonts: ['/nonexistent/path/MissingFont.woff2'],
+    });
+    assert.throws(
+      () => runPostcssMock(missingPlugin),
+      (err) => err instanceof TipoError && err.code === 'EMPTY_INPUT',
+    );
+
+    // Vite plugin also supports groupByFamily: true cleanly
+    const viteGrouped = tipoPlugin({
+      fontsDir: LIBERATION_DIR,
+      groupByFamily: true,
+      format: 'tailwind',
+    });
+    const viteCss = viteGrouped.load('\0virtual:tipo-fonts.css');
+    assert.ok(typeof viteCss === 'string');
+    assert.match(viteCss, /Batch Zero-CLS Stylesheet/);
+    assert.match(viteCss, /--font-liberation-sans:/);
+
+    // Verify Astro & PostCSS integration guide exists and covers key workflows
+    const guidePath = path.join(rootDir, 'guides/astro-postcss.md');
+    assert.ok(fs.existsSync(guidePath), 'Expected guides/astro-postcss.md');
+    const guide = fs.readFileSync(guidePath, 'utf8');
+    assert.match(guide, /tipo\/vite/);
+    assert.match(guide, /tipo\/postcss/);
+    assert.match(guide, /@tipo-fonts;/);
+    assert.match(guide, /lab\.roier\.systems\/tipo/);
   });
 });

@@ -1,40 +1,13 @@
-import fs from 'node:fs';
 import path from 'node:path';
+import { CharsetPreset, FallbackInput, OutputFormat } from './index.js';
 import {
-  analyzeFontBuffer,
-  CharsetPreset,
-  FallbackInput,
-  FontStyle,
-  generateFallbackCss,
-  GenericFontFamily,
-  OutputFormat,
-  TipoError,
-} from './index.js';
+  buildTipoStylesheet,
+  isSupportedFontFile,
+  resolveTipoFontEntries,
+  TipoNodeFontEntry,
+} from './node-entries.js';
 
-const SUPPORTED_FONT_EXTENSIONS = new Set(['.woff2', '.woff', '.ttf', '.otf']);
-
-export interface TipoViteFontEntry {
-  /** Absolute or project-relative path to a local font file (.woff2, .woff, .ttf, .otf) */
-  path: string;
-  /** Public URL used in @font-face src (defaults to `<publicBase>/<basename>`) */
-  src?: string;
-  /** Override the primary @font-face font-family name */
-  fontFamily?: string;
-  /** System fallback font name, cascade, or custom profile (defaults to auto-recommended) */
-  fallback?: FallbackInput;
-  /** Override the generated fallback @font-face font-family name */
-  fallbackFamilyName?: string;
-  /** Override CSS font-weight (defaults to variable wght range or parsed weight) */
-  fontWeight?: number | string;
-  /** Override CSS font-style */
-  fontStyle?: FontStyle;
-  /** CSS font-display descriptor (defaults to 'swap') */
-  fontDisplay?: 'swap' | 'optional' | 'fallback' | 'block' | 'auto';
-  /** Trailing generic family in the generated font-family stack */
-  genericFamily?: GenericFontFamily;
-  /** Character frequency weighting preset for this font */
-  charset?: CharsetPreset;
-}
+export type TipoViteFontEntry = TipoNodeFontEntry;
 
 export interface TipoVitePluginOptions {
   /**
@@ -59,6 +32,10 @@ export interface TipoVitePluginOptions {
   charset?: CharsetPreset;
   /** Default system fallback profile or cascade when not specified per font */
   fallback?: FallbackInput;
+  /** Default CSS font-display descriptor (defaults to 'swap') */
+  fontDisplay?: 'swap' | 'optional' | 'fallback' | 'block' | 'auto';
+  /** Group multi-weight/style variants by font family using generateBatchFallbackCss (default: false) */
+  groupByFamily?: boolean;
   /** Include explanatory metric header comments in generated CSS (defaults to true) */
   includeComments?: boolean;
 }
@@ -83,15 +60,6 @@ export interface TipoVitePlugin {
   handleHotUpdate(ctx: TipoViteHmrContext): unknown[] | void;
 }
 
-function normalizePublicUrl(base: string, filename: string): string {
-  const cleanBase = base.endsWith('/') ? base.slice(0, -1) : base;
-  return `${cleanBase}/${filename}`;
-}
-
-function isSupportedFontFile(filePath: string): boolean {
-  return SUPPORTED_FONT_EXTENSIONS.has(path.extname(filePath).toLowerCase());
-}
-
 /**
  * Zero-config Vite plugin that analyzes local self-hosted fonts (.woff2, .woff, .ttf, .otf)
  * at dev/build time and exposes a virtual CSS module (`virtual:tipo-fonts.css`) containing
@@ -100,44 +68,6 @@ function isSupportedFontFile(filePath: string): boolean {
 export function tipoPlugin(options: TipoVitePluginOptions = {}): TipoVitePlugin {
   const virtualId = options.virtualId ?? 'virtual:tipo-fonts.css';
   const resolvedVirtualId = `\0${virtualId}`;
-  const publicBase = options.publicBase ?? '/fonts';
-  const defaultFormat: OutputFormat = options.format ?? 'css';
-  const defaultCharset: CharsetPreset = options.charset ?? 'en-es';
-  const includeComments = options.includeComments ?? true;
-
-  const getRoot = (): string => path.resolve(options.root ?? process.cwd());
-
-  const resolveEntries = (): Array<{ absPath: string; entry: TipoViteFontEntry }> => {
-    const rootDir = getRoot();
-
-    if (options.fonts && options.fonts.length > 0) {
-      return options.fonts.map((raw) => {
-        const entry: TipoViteFontEntry = typeof raw === 'string' ? { path: raw } : raw;
-        const absPath = path.isAbsolute(entry.path)
-          ? entry.path
-          : path.resolve(rootDir, entry.path);
-        return { absPath, entry };
-      });
-    }
-
-    const scanDir = path.isAbsolute(options.fontsDir ?? 'public/fonts')
-      ? (options.fontsDir ?? 'public/fonts')
-      : path.resolve(rootDir, options.fontsDir ?? 'public/fonts');
-
-    if (!fs.existsSync(scanDir)) {
-      return [];
-    }
-
-    const files = fs
-      .readdirSync(scanDir)
-      .filter((file) => isSupportedFontFile(file))
-      .sort((a, b) => a.localeCompare(b));
-
-    return files.map((file) => {
-      const absPath = path.join(scanDir, file);
-      return { absPath, entry: { path: absPath } };
-    });
-  };
 
   let trackedFontPaths = new Set<string>();
 
@@ -156,50 +86,34 @@ export function tipoPlugin(options: TipoVitePluginOptions = {}): TipoVitePlugin 
         return undefined;
       }
 
-      const entries = resolveEntries();
+      const { entries } = resolveTipoFontEntries({
+        fonts: options.fonts,
+        fontsDir: options.fontsDir,
+        root: options.root,
+      });
+
       trackedFontPaths = new Set(entries.map((item) => item.absPath));
 
-      if (entries.length === 0) {
-        return includeComments
-          ? '/* Tipo: no local font files configured or found in fontsDir */\n'
-          : '';
-      }
-
-      const cssBlocks: string[] = [];
-
-      for (const { absPath, entry } of entries) {
-        if (!fs.existsSync(absPath)) {
-          throw new TipoError('EMPTY_INPUT', `Tipo Vite plugin: font file not found: ${absPath}`);
-        }
-
-        const buffer = fs.readFileSync(absPath);
-        const parsed = analyzeFontBuffer(buffer, {
-          charset: entry.charset ?? defaultCharset,
-        });
-
-        const src = entry.src ?? normalizePublicUrl(publicBase, path.basename(absPath));
-        const output = generateFallbackCss(parsed, {
-          fontFamily: entry.fontFamily,
-          fallback: entry.fallback ?? options.fallback,
-          fallbackFamilyName: entry.fallbackFamilyName,
-          src,
-          format: defaultFormat,
-          fontWeight: entry.fontWeight,
-          fontStyle: entry.fontStyle,
-          fontDisplay: entry.fontDisplay,
-          genericFamily: entry.genericFamily,
-          includeComments,
-        });
-
-        cssBlocks.push(output.css);
-      }
-
-      return `${cssBlocks.join('\n\n')}\n`;
+      return buildTipoStylesheet(entries, {
+        publicBase: options.publicBase,
+        format: options.format,
+        charset: options.charset,
+        fallback: options.fallback,
+        fontDisplay: options.fontDisplay,
+        groupByFamily: options.groupByFamily ?? false,
+        includeComments: options.includeComments,
+        pluginLabel: 'Tipo Vite plugin',
+      });
     },
 
     handleHotUpdate(ctx: TipoViteHmrContext): unknown[] | void {
       const changed = path.resolve(ctx.file);
-      const scanDir = path.resolve(getRoot(), options.fontsDir ?? 'public/fonts');
+      const rootDir = path.resolve(options.root ?? process.cwd());
+      const rawFontsDir = options.fontsDir ?? 'public/fonts';
+      const scanDir = path.isAbsolute(rawFontsDir)
+        ? rawFontsDir
+        : path.resolve(rootDir, rawFontsDir);
+
       const isWatchedExplicit = trackedFontPaths.has(changed);
       const isWatchedInDir =
         (!options.fonts || options.fonts.length === 0) &&

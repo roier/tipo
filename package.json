@@ -1,6 +1,6 @@
 {
   "name": "tipo",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Zero-CLS self-hosted font fallback calculator — extracts real OpenType metrics to generate exact size-adjust and override CSS",
   "type": "module",
   "main": "./dist/index.mjs",
@@ -21,6 +21,11 @@
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.mjs",
       "default": "./dist/vite.mjs"
+    },
+    "./postcss": {
+      "types": "./dist/postcss.d.ts",
+      "import": "./dist/postcss.mjs",
+      "default": "./dist/postcss.mjs"
     }
   },
   "bin": {
@@ -30,6 +35,7 @@
     "dist",
     "bin",
     "assets",
+    "guides",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

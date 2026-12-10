@@ -4,6 +4,22 @@ All notable changes to **Tipo** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-10
+
+### Added
+- **Zero-Dependency PostCSS 8 Plugin (`tipo/postcss` / `@roier/tipo/postcss`)**:
+  - Added `src/postcss.ts` exposed via `"./postcss"` subpath export (`dist/postcss.mjs`, `dist/postcss.d.ts`, `dist/postcss.d.mts`), sharing `dist/index.mjs` via `esbuild` externalization with zero runtime PostCSS dependency.
+  - Expands `@tipo-fonts;` at-rules (configurable via `atRuleName`, or optional `inject: true` prepend mode) into zero-CLS `@font-face` declarations, per-OS fallback overrides, and `:root` / Tailwind CSS v4 `@theme` / Panda CSS tokens, while emitting PostCSS `dependency` and `dir-dependency` messages for watch/HMR rebuilds.
+  - Defaults to `groupByFamily: true` (`generateBatchFallbackCss()`) so multi-weight and italic variants share one deduplicated fallback stack.
+- **Shared Node Entry Helper (`src/node-entries.ts`) & Vite `groupByFamily` Option**:
+  - Extracted shared strict-TS font scanning and stylesheet generation helpers into `src/node-entries.ts` for both `tipo/vite` and `tipo/postcss`.
+  - Added `groupByFamily?: boolean` and `fontDisplay` options to `tipoPlugin()` in `src/vite.ts`.
+- **Astro & PostCSS Integration Guide (`guides/astro-postcss.md`)**:
+  - Added end-to-end documentation for Astro (`tipo/vite` in `astro.config.mjs`, TypeScript `virtual:tipo-fonts.css` declarations, `<link rel="preload">` + `<ClientRouter />` View Transitions) and PostCSS (`tipo/postcss` in `postcss.config.mjs`, `@tipo-fonts;` usage, and CLS verification).
+
+### Changed
+- `scripts/build.mjs` now reads the package version dynamically from `package.json` for the CDN banner and prints `dist/postcss.mjs` in the bundle size report table.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added

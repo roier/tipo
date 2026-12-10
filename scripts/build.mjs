@@ -11,6 +11,7 @@ const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const distDir = path.join(root, 'dist');
+const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const tsgoBin = path.join(
   root,
   'node_modules',
@@ -54,9 +55,9 @@ const externalIndexPlugin = {
   },
 };
 
-// Run TypeScript declaration emit (tsgo) and all 3 esbuild bundles concurrently
-const [tsgoResult, indexResult, cdnResult, viteResult] = await Promise.all([
-  // 1. Emit TypeScript declaration files (.d.ts) for index + vite
+// Run TypeScript declaration emit (tsgo) and all esbuild bundles concurrently
+const [tsgoResult, indexResult, cdnResult, viteResult, postcssResult] = await Promise.all([
+  // 1. Emit TypeScript declaration files (.d.ts) for index + vite + postcss
   execFileAsync(tsgoBin, ['--emitDeclarationOnly', '--declaration', '--outDir', distDir], {
     cwd: root,
     shell: process.platform === 'win32',
@@ -98,7 +99,7 @@ const [tsgoResult, indexResult, cdnResult, viteResult] = await Promise.all([
     sourcemap: false,
     metafile: true,
     banner: {
-      js: '/* Tipo v1.2.0 CDN — https://lab.roier.systems/tipo | MIT */',
+      js: `/* Tipo v${pkg.version} CDN — https://lab.roier.systems/tipo | MIT */`,
     },
   }),
 
@@ -118,6 +119,23 @@ const [tsgoResult, indexResult, cdnResult, viteResult] = await Promise.all([
       js: '/* Tipo Vite Plugin — Zero-CLS Virtual Font CSS (https://github.com/roier/tipo) | MIT License */',
     },
   }),
+
+  // 5. Bundle Node-only PostCSS plugin subpath export (dist/postcss.mjs), sharing dist/index.mjs
+  esbuild.build({
+    entryPoints: [path.join(root, 'src/postcss.ts')],
+    outfile: path.join(distDir, 'postcss.mjs'),
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: ['node18'],
+    minify: true,
+    treeShaking: true,
+    sourcemap: false,
+    plugins: [externalIndexPlugin],
+    banner: {
+      js: '/* Tipo PostCSS Plugin — Zero-CLS Font CSS (https://github.com/roier/tipo) | MIT License */',
+    },
+  }),
 ]);
 
 if (tsgoResult.stdout) process.stdout.write(tsgoResult.stdout);
@@ -128,6 +146,11 @@ fs.writeFileSync(path.join(distDir, 'index.d.mts'), "export * from './index.js';
 fs.writeFileSync(
   path.join(distDir, 'vite.d.mts'),
   "export * from './vite.js';\nexport { default } from './vite.js';\n",
+  'utf8',
+);
+fs.writeFileSync(
+  path.join(distDir, 'postcss.d.mts'),
+  "export * from './postcss.js';\nexport { default } from './postcss.js';\n",
   'utf8',
 );
 
@@ -160,6 +183,7 @@ const rows = [
   measureBundle('index.mjs'),
   measureBundle('tipo.min.js'),
   measureBundle('vite.mjs'),
+  measureBundle('postcss.mjs'),
 ];
 
 console.log('\nTipo Bundle Size Report:');
@@ -181,4 +205,7 @@ if (cdnResult.warnings.length > 0) {
 }
 if (viteResult.warnings.length > 0) {
   console.warn('esbuild vite warnings:', viteResult.warnings);
+}
+if (postcssResult.warnings.length > 0) {
+  console.warn('esbuild postcss warnings:', postcssResult.warnings);
 }

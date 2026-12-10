@@ -251,6 +251,35 @@ import 'virtual:tipo-fonts.css';
 
 ---
 
+## PostCSS Plugin (`tipo/postcss`) & Astro Integration
+
+Import the zero-dependency PostCSS 8 plugin from `tipo/postcss` (`@roier/tipo/postcss`) to expand `@tipo-fonts;` in your CSS entry file into grouped `@font-face` declarations, per-OS fallback overrides, and `:root` or Tailwind v4 `@theme` tokens (with automatic `dependency` / `dir-dependency` watch messages):
+
+```js
+// postcss.config.mjs
+import { tipoPostcss } from 'tipo/postcss';
+
+export default {
+  plugins: [
+    tipoPostcss({
+      fontsDir: 'public/fonts',
+      fallback: ['SF Pro', 'Segoe UI', 'Arial'],
+      format: 'tailwind',
+    }),
+  ],
+};
+```
+
+```css
+/* src/styles/global.css */
+@import "tailwindcss";
+@tipo-fonts;
+```
+
+See the full walkthrough for Astro (`tipo/vite` + `<ClientRouter />` preloads) and PostCSS pipelines in [`guides/astro-postcss.md`](./guides/astro-postcss.md).
+
+---
+
 ## Browser CDN & JavaScript / TypeScript API
 
 Tipo's ESM bundles (`dist/index.mjs` and minified CDN build `dist/tipo.min.js`) have **zero Node.js built-in imports** and run identically in the browser (over `ArrayBuffer` / `Uint8Array`) and in Node.js.
@@ -263,7 +292,7 @@ Or import directly from jsDelivr with zero build step:
 
 ```html
 <script type="module">
-  import { analyzeFontBuffer, generateFallbackCss } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.2.0/dist/tipo.min.js';
+  import { analyzeFontBuffer, generateFallbackCss } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.3.0/dist/tipo.min.js';
 </script>
 ```
 
