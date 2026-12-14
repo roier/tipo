@@ -4,6 +4,16 @@ All notable changes to **Tipo** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-14
+
+### Added
+- **Typed SSR Preload Descriptors (`PreloadLinkDescriptor`) & `criticalCss` Outputs**:
+  - Exported `PreloadLinkDescriptor` and `FontMimeType` from `src/types.ts` and `src/index.ts`.
+  - Added `criticalCss` (comment-free primary + adjusted fallback `@font-face` declarations without theme tokens, ready for SSR `<head>` `<style>` inlining) and `preloadLink` (`{ rel: 'preload', href, as: 'font', type, crossOrigin }`) to `GeneratedFallbackOutput`.
+  - Added `criticalCss`, deduplicated `preloadLinks: PreloadLinkDescriptor[]`, and per-variant `preloadLink` to `GeneratedBatchFallbackOutput` / `BatchFontVariantOutput` (and CLI `--json` output).
+- **SSR Framework Preload & Critical CSS Guide (`guides/ssr-frameworks.md`)**:
+  - Documented `<link rel="preload" as="font" crossorigin="anonymous">`, critical `@font-face` inlining, and full Next.js App Router, Remix / React Router v7, and Shopify Hydrogen (`useNonce()` + CSP) integrations, plus a 6-point checklist to prevent duplicate font fetches.
+
 ## [1.3.0] - 2026-12-10
 
 ### Added

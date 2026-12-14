@@ -7,6 +7,7 @@ import {
   FallbackCalculationResult,
   FallbackInput,
   FontFormat,
+  FontMimeType,
   FontStyle,
   GenerateBatchCssOptions,
   GenerateCssOptions,
@@ -15,6 +16,7 @@ import {
   GenericFontFamily,
   OutputFormat,
   ParsedFontMetrics,
+  PreloadLinkDescriptor,
   TipoError,
 } from './types.js';
 
@@ -91,7 +93,7 @@ function toCssFontFormat(format: FontFormat): string {
   }
 }
 
-function toMimeType(format: FontFormat): string {
+function toMimeType(format: FontFormat): FontMimeType {
   switch (format) {
     case 'woff2':
       return 'font/woff2';
@@ -235,13 +237,25 @@ function buildFontFamilyStack(
   ].join(', ');
 }
 
-function buildPreloadHtml(
+function buildPreloadLinkDescriptor(
   src: string,
   effectiveFormat: FontFormat,
   crossOrigin: 'anonymous' | 'use-credentials' | false,
-): string {
-  const crossOriginAttr = crossOrigin ? ` crossorigin="${escapeHtmlAttr(crossOrigin)}"` : '';
-  return `<link rel="preload" href="${escapeHtmlAttr(src)}" as="font" type="${toMimeType(effectiveFormat)}"${crossOriginAttr}>`;
+): PreloadLinkDescriptor {
+  return {
+    rel: 'preload',
+    href: src,
+    as: 'font',
+    type: toMimeType(effectiveFormat),
+    ...(crossOrigin ? { crossOrigin } : {}),
+  };
+}
+
+function buildPreloadHtml(descriptor: PreloadLinkDescriptor): string {
+  const crossOriginAttr = descriptor.crossOrigin
+    ? ` crossorigin="${escapeHtmlAttr(descriptor.crossOrigin)}"`
+    : '';
+  return `<link rel="preload" href="${escapeHtmlAttr(descriptor.href)}" as="${descriptor.as}" type="${descriptor.type}"${crossOriginAttr}>`;
 }
 
 function renderUnifiedThemeBlock(
@@ -336,7 +350,9 @@ export function generateFallbackCss(
   );
 
   const fontFamilyStack = buildFontFamilyStack(fontFamily, fallbackFamilyNames, genericFamily);
-  const preloadHtml = buildPreloadHtml(src, effectiveFormat, crossOrigin);
+  const preloadLink = buildPreloadLinkDescriptor(src, effectiveFormat, crossOrigin);
+  const preloadHtml = buildPreloadHtml(preloadLink);
+  const criticalCss = `${primaryFontFaceCss}\n\n${fallbackFontFaceCss}`;
 
   const blocks: string[] = [];
 
@@ -370,10 +386,12 @@ export function generateFallbackCss(
     fallbackCalculations,
     fallbackFamilyNames,
     css: blocks.join('\n'),
+    criticalCss,
     primaryFontFaceCss,
     fallbackFontFaceCss,
     fontFamilyStack,
     preloadHtml,
+    preloadLink,
     ...(themeSnippet !== undefined ? { themeSnippet } : {}),
   };
 }
@@ -490,8 +508,10 @@ export function generateBatchFallbackCss(
   const sortedGroupKeys = [...grouped.keys()].sort((a, b) => a.localeCompare(b));
   const families: BatchFontFamilyGroup[] = [];
   const allPreloadTags: string[] = [];
+  const allPreloadLinks: PreloadLinkDescriptor[] = [];
   const seenPreloadHrefs = new Set<string>();
   const familyCssSections: string[] = [];
+  const criticalCssSections: string[] = [];
 
   for (const key of sortedGroupKeys) {
     const items = grouped.get(key)!;
@@ -537,7 +557,8 @@ export function generateBatchFallbackCss(
         unicodeRange: item.entry.unicodeRange,
       });
 
-      const preloadTag = buildPreloadHtml(item.src, item.effectiveFormat, crossOrigin);
+      const preloadLink = buildPreloadLinkDescriptor(item.src, item.effectiveFormat, crossOrigin);
+      const preloadTag = buildPreloadHtml(preloadLink);
       const variantCalc = calculateFallbackMetrics(
         item.entry.font,
         primaryCalculation.fallback,
@@ -552,6 +573,7 @@ export function generateBatchFallbackCss(
         ...(item.entry.unicodeRange ? { unicodeRange: item.entry.unicodeRange } : {}),
         primaryFontFaceCss,
         preloadHtml: preloadTag,
+        preloadLink,
         calculation: variantCalc,
       });
 
@@ -560,6 +582,7 @@ export function generateBatchFallbackCss(
       if (!seenPreloadHrefs.has(item.src)) {
         seenPreloadHrefs.add(item.src);
         allPreloadTags.push(preloadTag);
+        allPreloadLinks.push(preloadLink);
       }
     }
 
@@ -572,7 +595,9 @@ export function generateBatchFallbackCss(
         `/* Metrics: UPM ${repFont.unitsPerEm}, ascent ${repFont.ascent}, descent ${repFont.descent}, lineGap ${repFont.lineGap} (${repFont.verticalMetricsSource}, charset ${repFont.charset}) | Est. CLS reduction: ~${primaryCalculation.cls.estimatedClsReductionPercent}% */`,
       );
     }
-    sectionLines.push(variantFaces.join('\n\n'), '', fallbackFontFaceCss);
+    const criticalFamilyCss = `${variantFaces.join('\n\n')}\n\n${fallbackFontFaceCss}`;
+    criticalCssSections.push(criticalFamilyCss);
+    sectionLines.push(criticalFamilyCss);
     const familyCss = sectionLines.join('\n');
     familyCssSections.push(familyCss);
 
@@ -620,7 +645,9 @@ export function generateBatchFallbackCss(
     totalFonts: entries.length,
     families,
     css: stylesheetBlocks.join('\n'),
+    criticalCss: criticalCssSections.join('\n\n'),
     preloadHtml: allPreloadTags.join('\n'),
+    preloadLinks: allPreloadLinks,
     ...(themeSnippet !== undefined ? { themeSnippet } : {}),
   };
 }

@@ -280,6 +280,17 @@ See the full walkthrough for Astro (`tipo/vite` + `<ClientRouter />` preloads) a
 
 ---
 
+## SSR Frameworks (Next.js, Remix, Shopify Hydrogen)
+
+Every `generateFallbackCss()` and `generateBatchFallbackCss()` result (and CLI `--json` payload) includes:
+
+- **`criticalCss`**: Comment-free `@font-face` and adjusted fallback rules ready to inline in SSR `<head>` `<style>` tags (including CSP `nonce` support).
+- **`preloadLink` / `preloadLinks`**: Typed `PreloadLinkDescriptor` objects (`{ rel: 'preload', href, as: 'font', type, crossOrigin: 'anonymous' }`) ready for Next.js `<link>`, Remix `links()`, and Shopify Hydrogen `links()`.
+
+See [`guides/ssr-frameworks.md`](./guides/ssr-frameworks.md) for copy-paste Next.js App Router, Remix / React Router v7, and Shopify Hydrogen (`useNonce()`) setups plus a 6-point checklist for avoiding duplicate font fetches.
+
+---
+
 ## Browser CDN & JavaScript / TypeScript API
 
 Tipo's ESM bundles (`dist/index.mjs` and minified CDN build `dist/tipo.min.js`) have **zero Node.js built-in imports** and run identically in the browser (over `ArrayBuffer` / `Uint8Array`) and in Node.js.
@@ -292,7 +303,7 @@ Or import directly from jsDelivr with zero build step:
 
 ```html
 <script type="module">
-  import { analyzeFontBuffer, generateFallbackCss } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.3.0/dist/tipo.min.js';
+  import { analyzeFontBuffer, generateFallbackCss } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.4.0/dist/tipo.min.js';
 </script>
 ```
 
@@ -312,7 +323,9 @@ async function handleFontUpload(file: File) {
   });
 
   console.log(result.css);
+  console.log(result.criticalCss);
   console.log(result.preloadHtml);
+  console.log(result.preloadLink);
   console.log(result.calculation.overrides);
   console.log(result.calculation.audit); // { xHeightRatio, capHeightRatio, rating, warnings }
   console.log(result.calculation.cls);

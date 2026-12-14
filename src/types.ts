@@ -1,5 +1,15 @@
 export type FontFormat = 'ttf' | 'otf' | 'woff' | 'woff2';
 
+export type FontMimeType = 'font/woff2' | 'font/woff' | 'font/otf' | 'font/ttf';
+
+export interface PreloadLinkDescriptor {
+  rel: 'preload';
+  href: string;
+  as: 'font';
+  type: FontMimeType;
+  crossOrigin?: 'anonymous' | 'use-credentials';
+}
+
 export type OutputFormat = 'css' | 'tailwind' | 'panda';
 
 export type CharsetPreset = 'en-es' | 'latin-ext' | 'cjk';
@@ -348,10 +358,14 @@ export interface GeneratedFallbackOutput {
   /** Generated fallback @font-face family names in cascade order */
   fallbackFamilyNames: string[];
   css: string;
+  /** Critical @font-face rules (primary + adjusted fallbacks) without comments or theme tokens, ready for SSR <head> inlining */
+  criticalCss: string;
   primaryFontFaceCss: string;
   fallbackFontFaceCss: string;
   fontFamilyStack: string;
   preloadHtml: string;
+  /** Structured preload link descriptor compatible with Next.js, Remix, and Shopify Hydrogen links() */
+  preloadLink: PreloadLinkDescriptor;
   /** Extracted theme/token block for 'tailwind' (@theme) or 'panda' (tokens.fonts) formats */
   themeSnippet?: string;
 }
@@ -405,6 +419,7 @@ export interface BatchFontVariantOutput {
   unicodeRange?: string;
   primaryFontFaceCss: string;
   preloadHtml: string;
+  preloadLink: PreloadLinkDescriptor;
   calculation: FallbackCalculationResult;
 }
 
@@ -429,6 +444,10 @@ export interface GeneratedBatchFallbackOutput {
   totalFonts: number;
   families: BatchFontFamilyGroup[];
   css: string;
+  /** Critical @font-face rules (all variants + deduplicated fallbacks) without comments or theme tokens, ready for SSR <head> inlining */
+  criticalCss: string;
   preloadHtml: string;
+  /** Deduplicated structured preload link descriptors compatible with Next.js, Remix, and Shopify Hydrogen links() */
+  preloadLinks: PreloadLinkDescriptor[];
   themeSnippet?: string;
 }

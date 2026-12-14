@@ -1235,3 +1235,109 @@ describe('Tipo v1.3 — PostCSS plugin (@roier/tipo/postcss) & Astro integration
     assert.match(guide, /lab\.roier\.systems\/tipo/);
   });
 });
+
+describe('Tipo v1.4 — SSR preload descriptors, criticalCss & SSR guide', () => {
+  it('emits typed preloadLink and comment-free criticalCss on single-font outputs', () => {
+    const parsed = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+
+    const defaultOut = generateFallbackCss(parsed, {
+      fontFamily: 'Brand Sans',
+      src: '/fonts/brand-sans.woff2',
+      fontFormat: 'woff2',
+      fallback: ['SF Pro', 'Arial'],
+      format: 'tailwind',
+    });
+
+    assert.deepEqual(defaultOut.preloadLink, {
+      rel: 'preload',
+      href: '/fonts/brand-sans.woff2',
+      as: 'font',
+      type: 'font/woff2',
+      crossOrigin: 'anonymous',
+    });
+    assert.equal(
+      defaultOut.preloadHtml,
+      '<link rel="preload" href="/fonts/brand-sans.woff2" as="font" type="font/woff2" crossorigin="anonymous">',
+    );
+
+    // criticalCss contains primary + fallback @font-face rules, with zero comments or @theme/:root blocks
+    assert.match(defaultOut.criticalCss, /font-family:\s*'Brand Sans';/);
+    assert.match(defaultOut.criticalCss, /font-family:\s*'Brand Sans Fallback \(SF Pro\)';/);
+    assert.match(defaultOut.criticalCss, /font-family:\s*'Brand Sans Fallback \(Arial\)';/);
+    assert.doesNotMatch(defaultOut.criticalCss, /\/\*/);
+    assert.doesNotMatch(defaultOut.criticalCss, /@theme/);
+    assert.doesNotMatch(defaultOut.criticalCss, /:root/);
+
+    // crossOrigin: false omits crossOrigin from preloadLink and crossorigin from preloadHtml
+    const noCorsOut = generateFallbackCss(parsed, {
+      src: '/fonts/brand-sans.ttf',
+      crossOrigin: false,
+    });
+    assert.deepEqual(noCorsOut.preloadLink, {
+      rel: 'preload',
+      href: '/fonts/brand-sans.ttf',
+      as: 'font',
+      type: 'font/ttf',
+    });
+    assert.equal('crossOrigin' in noCorsOut.preloadLink, false);
+    assert.doesNotMatch(noCorsOut.preloadHtml, /crossorigin/);
+  });
+
+  it('emits deduplicated preloadLinks, criticalCss, and valid SSR guide coverage in batch & CLI --json mode', () => {
+    const sansReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+    const sansBold = analyzeFontBuffer(fs.readFileSync(path.join(LIBERATION_DIR, 'LiberationSans-Bold.ttf')));
+    const serifReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_SERIF));
+
+    const batch = generateBatchFallbackCss(
+      [
+        { font: sansReg, src: '/fonts/sans-400.ttf', fileName: 'sans-400.ttf' },
+        // Duplicate src should deduplicate in batch.preloadLinks
+        { font: sansReg, src: '/fonts/sans-400.ttf', fileName: 'sans-400-dup.ttf', fontWeight: 500 },
+        { font: sansBold, src: '/fonts/sans-700.ttf', fileName: 'sans-700.ttf' },
+        { font: serifReg, src: '/fonts/serif-400.ttf', fileName: 'serif-400.ttf', fallback: 'Georgia' },
+      ],
+      { format: 'tailwind', crossOrigin: 'anonymous' },
+    );
+
+    assert.equal(batch.preloadLinks.length, 3);
+    assert.deepEqual(
+      batch.preloadLinks.map((l) => l.href),
+      ['/fonts/sans-400.ttf', '/fonts/sans-700.ttf', '/fonts/serif-400.ttf'],
+    );
+    assert.ok(batch.preloadLinks.every((l) => l.rel === 'preload' && l.as === 'font' && l.crossOrigin === 'anonymous'));
+    assert.equal(batch.families[0].variants[0].preloadLink.href, '/fonts/sans-400.ttf');
+
+    assert.match(batch.criticalCss, /font-family:\s*'Liberation Sans';/);
+    assert.match(batch.criticalCss, /font-family:\s*'Liberation Serif';/);
+    assert.match(batch.criticalCss, /font-family:\s*'Liberation Sans Fallback';/);
+    assert.match(batch.criticalCss, /font-family:\s*'Liberation Serif Fallback';/);
+    assert.doesNotMatch(batch.criticalCss, /\/\*/);
+    assert.doesNotMatch(batch.criticalCss, /@theme/);
+    assert.doesNotMatch(batch.criticalCss, /:root/);
+
+    // Verify CLI --json emits criticalCss and preloadLinks
+    const cliBatchJson = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [cliPath, path.join(LIBERATION_DIR, 'LiberationSans-*.ttf'), '--json'],
+        { encoding: 'utf8' },
+      ),
+    );
+    assert.equal(cliBatchJson.preloadLinks.length, 4);
+    assert.equal(typeof cliBatchJson.criticalCss, 'string');
+    assert.doesNotMatch(cliBatchJson.criticalCss, /\/\*/);
+    assert.doesNotMatch(cliBatchJson.criticalCss, /:root/);
+
+    // Verify guides/ssr-frameworks.md exists and covers Next.js, Remix, Shopify Hydrogen, and preload hygiene
+    const ssrGuidePath = path.join(rootDir, 'guides/ssr-frameworks.md');
+    assert.ok(fs.existsSync(ssrGuidePath), 'Expected guides/ssr-frameworks.md');
+    const ssrGuide = fs.readFileSync(ssrGuidePath, 'utf8');
+    assert.match(ssrGuide, /Next\.js/);
+    assert.match(ssrGuide, /Remix/);
+    assert.match(ssrGuide, /Shopify Hydrogen/);
+    assert.match(ssrGuide, /crossorigin="anonymous"|crossOrigin/);
+    assert.match(ssrGuide, /criticalCss/);
+    assert.match(ssrGuide, /preloadLinks/);
+    assert.match(ssrGuide, /lab\.roier\.systems\/tipo/);
+  });
+});
