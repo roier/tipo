@@ -4,6 +4,13 @@ All notable changes to **Tipo** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Google Fonts to Self-Hosted Zero-CLS Migration Example (`examples/google-fonts-migration.md`)**:
+  - Added a complete before/after walkthrough for replacing external `fonts.googleapis.com` / `fonts.gstatic.com` requests with local `.woff2` binaries, batch multi-OS Tipo CLI overrides (`--dir`, `--fallback "SF Pro,Segoe UI,Arial"`, `--preload-out`), optional `unicodeRange` subsets via the programmatic API, immutable `/fonts/*` caching headers, and Chrome DevTools Network + Performance (`layout-shift`) CLS verification.
+  - Linked [`examples/google-fonts-migration.md`](./examples/google-fonts-migration.md) from [`README.md`](./README.md) and added `examples` to `package.json` `files`.
+
 ## [1.4.0] - 2026-12-14
 
 ### Added

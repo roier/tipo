@@ -149,9 +149,10 @@ npx github:roier/tipo ./public/fonts/*.woff2 --out ./styles/fonts.css
 
 Every `calculateFallbackMetrics()` result and `--json` payload includes an `audit` object reporting exact per-metric error margins (`xHeightRatio`, `capHeightRatio`, `ascentDeltaPercent`, `descentDeltaPercent`, `weightedAdvanceDeltaPercent`), a visual fidelity `rating` (`'excellent' | 'good' | 'warn'`), and actionable `warnings` when a chosen fallback deviates excessively (category mismatch, extreme `size-adjust`, or optical x-height/cap-height skew).
 
-### Interactive CLS Swap Benchmark
+### Interactive CLS Swap Benchmark & Migration Guide
 
-Open [`examples/cls-benchmark.html`](./examples/cls-benchmark.html) directly in any browser (zero build, zero external dependencies) to compare a raw system fallback against Tipo overrides side by side with live `PerformanceObserver` (`layout-shift`) telemetry.
+- **CLS Swap Benchmark**: Open [`examples/cls-benchmark.html`](./examples/cls-benchmark.html) directly in any browser (zero build, zero external dependencies) to compare a raw system fallback against Tipo overrides side by side with live `PerformanceObserver` (`layout-shift`) telemetry.
+- **Google Fonts Migration**: Follow [`examples/google-fonts-migration.md`](./examples/google-fonts-migration.md) to replace `fonts.googleapis.com` stylesheets with self-hosted `.woff2` files, Tipo-generated multi-OS fallback overrides, `unicodeRange` subsets, and Chrome DevTools CLS verification.
 
 ---
 

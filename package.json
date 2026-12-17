@@ -35,6 +35,7 @@
     "dist",
     "bin",
     "assets",
+    "examples",
     "guides",
     "README.md",
     "CHANGELOG.md",

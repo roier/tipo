@@ -1340,4 +1340,38 @@ describe('Tipo v1.4 — SSR preload descriptors, criticalCss & SSR guide', () =>
     assert.match(ssrGuide, /preloadLinks/);
     assert.match(ssrGuide, /lab\.roier\.systems\/tipo/);
   });
+
+  it('provides Google Fonts migration guide and supports unicodeRange subsets in batch mode', () => {
+    const migrationPath = path.join(rootDir, 'examples/google-fonts-migration.md');
+    assert.ok(fs.existsSync(migrationPath), 'Expected examples/google-fonts-migration.md');
+    const migrationDoc = fs.readFileSync(migrationPath, 'utf8');
+    assert.match(migrationDoc, /fonts\.googleapis\.com/);
+    assert.match(migrationDoc, /--preload-out/);
+    assert.match(migrationDoc, /unicodeRange/);
+    assert.match(migrationDoc, /layout-shift/);
+    assert.match(migrationDoc, /lab\.roier\.systems\/tipo/);
+    assert.match(migrationDoc, /blog\.roier\.systems\/tipo-zero-cls-self-hosted-fonts/);
+
+    const sansReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+    const subsetBatch = generateBatchFallbackCss(
+      [
+        {
+          font: sansReg,
+          src: '/fonts/sans-latin.ttf',
+          unicodeRange: 'U+0000-00FF',
+        },
+        {
+          font: sansReg,
+          src: '/fonts/sans-latin-ext.ttf',
+          unicodeRange: 'U+0100-02AF',
+        },
+      ],
+      { fallback: ['SF Pro', 'Segoe UI', 'Arial'] },
+    );
+
+    assert.equal(subsetBatch.families.length, 1);
+    assert.equal(subsetBatch.families[0].variants.length, 2);
+    assert.match(subsetBatch.css, /unicode-range: U\+0000-00FF;/);
+    assert.match(subsetBatch.css, /unicode-range: U\+0100-02AF;/);
+  });
 });
