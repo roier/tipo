@@ -9,11 +9,13 @@ import {
   FALLBACK_FONT_NAMES,
   generateBatchFallbackCss,
   generateFallbackCss,
+  generateInstallSnippets,
+  INSTALL_TARGETS,
   OUTPUT_FORMATS,
   TipoError,
 } from '../dist/index.mjs';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const SUPPORTED_EXTENSIONS = new Set(['.ttf', '.otf', '.woff', '.woff2']);
 
 const HELP_TEXT = `
@@ -46,6 +48,7 @@ Options:
       --no-comments        Omit explanatory comments from generated CSS
   -o, --out <file>         Write output (CSS, tokens, or JSON) to a file
       --preload-out <file> Write HTML <link rel="preload"> manifest to a file
+      --install <target>   Print 3-step install snippets (${INSTALL_TARGETS.join(' | ')})
       --json               Output structured JSON (metrics, axes, overrides, audit, CLS, CSS)
   -v, --version            Print version
   -h, --help               Show this help message
@@ -174,6 +177,7 @@ try {
       display: { type: 'string' },
       out: { type: 'string', short: 'o' },
       'preload-out': { type: 'string' },
+      install: { type: 'string' },
       json: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: true },
       'no-comments': { type: 'boolean', default: false },
@@ -247,6 +251,34 @@ if (resolvedFiles.length > 1) {
 /** @typedef {import('../dist/index.mjs').FontStyle} FontStyle */
 /** @typedef {'swap' | 'optional' | 'fallback' | 'block' | 'auto'} FontDisplay */
 /** @typedef {import('../dist/index.mjs').BatchFontEntry} BatchFontEntry */
+/** @typedef {import('../dist/index.mjs').InstallFrameworkTarget} InstallFrameworkTarget */
+/** @typedef {import('../dist/index.mjs').GeneratedInstallGuide} GeneratedInstallGuide */
+
+/**
+ * Formats a 3-step install guide for terminal/Markdown output.
+ * @param {GeneratedInstallGuide} guide
+ * @returns {string}
+ */
+function formatInstallGuideText(guide) {
+  const lines = [
+    `# Tipo 3-Step Install (${guide.fontFamily} -> ${guide.target})`,
+    `# CSS variable: ${guide.cssVariable} | Stack: ${guide.fontFamilyStack}`,
+    '',
+  ];
+  for (const step of guide.steps) {
+    lines.push(`## Step ${step.step}: ${step.title}`);
+    lines.push(step.description);
+    lines.push(`# File: ${step.fileLabel}`);
+    lines.push(step.code);
+    if (step.secondaryCode && step.secondaryFileLabel) {
+      lines.push('');
+      lines.push(`# File: ${step.secondaryFileLabel}`);
+      lines.push(step.secondaryCode);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
 
 try {
   /** @type {CharsetPreset | undefined} */
@@ -307,6 +339,22 @@ try {
     fontDisplay = values.display;
   }
 
+  /** @type {InstallFrameworkTarget | undefined} */
+  let installTarget;
+  if (typeof values.install === 'string') {
+    if (
+      values.install !== 'html' &&
+      values.install !== 'tailwind' &&
+      values.install !== 'vite' &&
+      values.install !== 'nextjs'
+    ) {
+      fail(
+        `Invalid --install "${values.install}". Expected: ${INSTALL_TARGETS.join(', ')}.`,
+      );
+    }
+    installTarget = values.install;
+  }
+
   const includeComments = values['no-comments'] ? false : Boolean(values.comments);
   const publicBase =
     typeof values['public-base'] === 'string' ? values['public-base'] : '/fonts';
@@ -341,9 +389,15 @@ try {
       publicBase,
     });
 
+    const installGuide = installTarget
+      ? generateInstallSnippets(batchOutput, { target: installTarget })
+      : undefined;
+
     const payload = values.json
-      ? `${JSON.stringify(batchOutput, null, 2)}\n`
-      : `${batchOutput.css}\n`;
+      ? `${JSON.stringify(installGuide ? { ...batchOutput, install: installGuide } : batchOutput, null, 2)}\n`
+      : installGuide
+        ? formatInstallGuideText(installGuide)
+        : `${batchOutput.css}\n`;
 
     if (typeof values['preload-out'] === 'string') {
       const preloadPath = path.resolve(process.cwd(), values['preload-out']);
@@ -399,9 +453,15 @@ try {
       includeComments,
     });
 
+    const installGuide = installTarget
+      ? generateInstallSnippets(output, { target: installTarget })
+      : undefined;
+
     const payload = values.json
-      ? `${JSON.stringify(output, null, 2)}\n`
-      : `${output.css}\n`;
+      ? `${JSON.stringify(installGuide ? { ...output, install: installGuide } : output, null, 2)}\n`
+      : installGuide
+        ? formatInstallGuideText(installGuide)
+        : `${output.css}\n`;
 
     if (typeof values['preload-out'] === 'string') {
       const preloadPath = path.resolve(process.cwd(), values['preload-out']);

@@ -292,6 +292,8 @@ export interface GenerateCssOptions {
 export interface GeneratedFallbackOutput {
     format: OutputFormat;
     charset: CharsetPreset;
+    /** Resolved primary @font-face font-family name */
+    fontFamily: string;
     /** Primary (first) fallback calculation */
     calculation: FallbackCalculationResult;
     /** All per-OS fallback calculations in cascade order */
@@ -386,4 +388,36 @@ export interface GeneratedBatchFallbackOutput {
     /** Deduplicated structured preload link descriptors compatible with Next.js, Remix, and Shopify Hydrogen links() */
     preloadLinks: PreloadLinkDescriptor[];
     themeSnippet?: string;
+}
+export type InstallFrameworkTarget = 'html' | 'tailwind' | 'vite' | 'nextjs';
+export type InstallSnippetLanguage = 'bash' | 'html' | 'css' | 'ts' | 'tsx';
+export interface InstallGuideOptions {
+    /** Target framework / workflow (default: 'html') */
+    target?: InstallFrameworkTarget;
+    /** Public font directory path shown in Step 1 (default: 'public/fonts') */
+    fontsDir?: string;
+    /** CSS output path shown in Step 2 (defaults per framework, e.g. 'styles/fonts.css') */
+    cssPath?: string;
+    /** Optional fallback font(s) used in generated CLI / Vite snippets */
+    fallback?: FallbackInput;
+}
+export interface InstallGuideStep {
+    step: 1 | 2 | 3;
+    title: string;
+    description: string;
+    fileLabel: string;
+    language: InstallSnippetLanguage;
+    code: string;
+    secondaryFileLabel?: string;
+    secondaryLanguage?: InstallSnippetLanguage;
+    secondaryCode?: string;
+}
+export interface GeneratedInstallGuide {
+    target: InstallFrameworkTarget;
+    fontFamily: string;
+    slug: string;
+    cssVariable: string;
+    fontFamilyStack: string;
+    clsVerifySnippet: string;
+    steps: [InstallGuideStep, InstallGuideStep, InstallGuideStep];
 }

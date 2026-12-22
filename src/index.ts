@@ -29,6 +29,11 @@ export {
   OUTPUT_FORMATS,
 } from './css.js';
 
+export {
+  generateInstallSnippets,
+  INSTALL_TARGETS,
+} from './install.js';
+
 export { TipoError } from './types.js';
 
 export type {
@@ -54,9 +59,14 @@ export type {
   GenerateCssOptions,
   GeneratedBatchFallbackOutput,
   GeneratedFallbackOutput,
+  GeneratedInstallGuide,
   GenericFontFamily,
   HeadTableMetrics,
   HheaTableMetrics,
+  InstallFrameworkTarget,
+  InstallGuideOptions,
+  InstallGuideStep,
+  InstallSnippetLanguage,
   MetricComparison,
   NameTableMetrics,
   NormalizedFontMetrics,

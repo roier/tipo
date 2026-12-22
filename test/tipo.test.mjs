@@ -16,6 +16,8 @@ import {
   FALLBACK_FONTS,
   generateBatchFallbackCss,
   generateFallbackCss,
+  generateInstallSnippets,
+  INSTALL_TARGETS,
   OUTPUT_FORMATS,
   parseFont,
   recommendFallback,
@@ -1373,5 +1375,102 @@ describe('Tipo v1.4 — SSR preload descriptors, criticalCss & SSR guide', () =>
     assert.equal(subsetBatch.families[0].variants.length, 2);
     assert.match(subsetBatch.css, /unicode-range: U\+0000-00FF;/);
     assert.match(subsetBatch.css, /unicode-range: U\+0100-02AF;/);
+  });
+});
+
+describe('Tipo v1.5 — 3-step install snippet generator, CLI --install & guide', () => {
+  it('generates 3-step install snippets across html, tailwind, vite, and nextjs targets', () => {
+    assert.deepEqual(INSTALL_TARGETS, ['html', 'tailwind', 'vite', 'nextjs']);
+    const sansReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+    const generated = generateFallbackCss(sansReg, {
+      fontFamily: 'Brand Sans',
+      fallback: ['SF Pro', 'Segoe UI', 'Arial'],
+      src: '/fonts/brand-sans.ttf',
+    });
+
+    for (const target of INSTALL_TARGETS) {
+      const guide = generateInstallSnippets(generated, { target });
+      assert.equal(guide.target, target);
+      assert.equal(guide.fontFamily, 'Brand Sans');
+      assert.equal(guide.slug, 'brand-sans');
+      assert.equal(guide.cssVariable, '--font-brand-sans');
+      assert.equal(guide.steps.length, 3);
+      assert.equal(guide.steps[0].step, 1);
+      assert.equal(guide.steps[1].step, 2);
+      assert.equal(guide.steps[2].step, 3);
+      assert.match(guide.steps[0].code, /public\/fonts\/brand-sans\.ttf/);
+      assert.match(guide.clsVerifySnippet, /PerformanceObserver/);
+      assert.match(guide.clsVerifySnippet, /layout-shift/);
+    }
+
+    const htmlGuide = generateInstallSnippets(generated, { target: 'html' });
+    assert.match(htmlGuide.steps[1].code, /<link rel="preload"/);
+    assert.match(htmlGuide.steps[1].secondaryCode ?? '', /size-adjust:/);
+    assert.match(htmlGuide.steps[2].code, /var\(--font-brand-sans\)/);
+
+    const tailwindGuide = generateInstallSnippets(generated, { target: 'tailwind' });
+    assert.match(tailwindGuide.steps[1].secondaryCode ?? '', /@theme \{/);
+    assert.match(tailwindGuide.steps[1].secondaryCode ?? '', /--font-brand-sans:/);
+    assert.match(tailwindGuide.steps[2].code, /font-brand-sans/);
+
+    const viteGuide = generateInstallSnippets(generated, { target: 'vite' });
+    assert.match(viteGuide.steps[1].code, /tipoPlugin/);
+    assert.match(viteGuide.steps[1].secondaryCode ?? '', /virtual:tipo-fonts\.css/);
+
+    const nextGuide = generateInstallSnippets(generated, { target: 'nextjs' });
+    assert.match(nextGuide.steps[1].code, /fontManifest\.preloadLinks/);
+    assert.match(nextGuide.steps[1].code, /fontManifest\.criticalCss/);
+    assert.match(nextGuide.steps[2].code, /immutable/);
+
+    // Works directly from ParsedFontMetrics and GeneratedBatchFallbackOutput too
+    const fromParsed = generateInstallSnippets(sansReg, { target: 'html' });
+    assert.equal(fromParsed.fontFamily, 'Liberation Sans');
+
+    const batch = generateBatchFallbackCss([
+      { font: sansReg, src: '/fonts/lib-sans.ttf', fileName: 'lib-sans.ttf' },
+    ]);
+    const fromBatch = generateInstallSnippets(batch, { target: 'nextjs' });
+    assert.equal(fromBatch.fontFamily, 'Liberation Sans');
+    assert.match(fromBatch.steps[0].code, /lib-sans\.ttf/);
+
+    assert.throws(
+      () => generateInstallSnippets(generated, { target: /** @type {any} */ ('astro-bad') }),
+      (err) => err instanceof TipoError && err.code === 'INVALID_OPTION',
+    );
+  });
+
+  it('supports CLI --install <target> (text & --json) and ships guides/install-in-your-site.md', () => {
+    const cliText = execFileSync(
+      process.execPath,
+      [cliPath, LIBERATION_SANS, '--name', 'Brand Sans', '--install', 'tailwind'],
+      { encoding: 'utf8' },
+    );
+    assert.match(cliText, /Tipo 3-Step Install \(Brand Sans -> tailwind\)/);
+    assert.match(cliText, /Step 1:/);
+    assert.match(cliText, /Step 2:/);
+    assert.match(cliText, /Step 3:/);
+    assert.match(cliText, /@theme \{/);
+
+    const cliJson = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [cliPath, LIBERATION_SANS, '--name', 'Brand Sans', '--install', 'vite', '--json'],
+        { encoding: 'utf8' },
+      ),
+    );
+    assert.equal(cliJson.install.target, 'vite');
+    assert.equal(cliJson.install.steps.length, 3);
+    assert.match(cliJson.install.steps[1].code, /tipoPlugin/);
+
+    const guidePath = path.join(rootDir, 'guides/install-in-your-site.md');
+    assert.ok(fs.existsSync(guidePath), 'Expected guides/install-in-your-site.md');
+    const guideDoc = fs.readFileSync(guidePath, 'utf8');
+    assert.match(guideDoc, /Plain HTML/);
+    assert.match(guideDoc, /Tailwind CSS v4/);
+    assert.match(guideDoc, /Vite/);
+    assert.match(guideDoc, /Next\.js/);
+    assert.match(guideDoc, /PerformanceObserver/);
+    assert.match(guideDoc, /lab\.roier\.systems\/tipo/);
+    assert.match(guideDoc, /blog\.roier\.systems\/tipo-zero-cls-self-hosted-fonts/);
   });
 });

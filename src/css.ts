@@ -382,6 +382,7 @@ export function generateFallbackCss(
   return {
     format: outputFormat,
     charset,
+    fontFamily,
     calculation,
     fallbackCalculations,
     fallbackFamilyNames,

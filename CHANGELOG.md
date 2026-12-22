@@ -6,7 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-22
+
 ### Added
+- **Typed 3-Step Website Install Snippet Generator (`generateInstallSnippets`, `INSTALL_TARGETS`) & `--install` CLI Flag**:
+  - Added `src/install.ts` (strict TypeScript, zero Node built-ins, exported from `src/index.ts` and `dist/tipo.min.js`) exposing `generateInstallSnippets(input, { target })` and `INSTALL_TARGETS` (`'html' | 'tailwind' | 'vite' | 'nextjs'`), returning structured `steps` (1. place `.woff2` in `public/fonts/`, 2. `<link rel="preload">` + `@font-face` overrides, 3. `--font-*` variable usage + `PerformanceObserver` CLS verification).
+  - Added `--install <target>` (and `--install <target> --json`) to `bin/tipo.mjs` to print framework-ready 3-step instructions straight from any local font binary or `--dir` scan.
+- **3-Step Website Installation Guide (`guides/install-in-your-site.md` & `README.md`)**:
+  - Added [`guides/install-in-your-site.md`](./guides/install-in-your-site.md) with a copy-paste 3-step walkthrough for Plain HTML, Tailwind CSS v4, Vite (`tipo/vite`), and Next.js App Router, plus Chrome DevTools Slow-3G + `PerformanceObserver` CLS verification instructions.
+  - Added a "Install in Your Site in 3 Steps" quickstart section and `--install` CLI docs to [`README.md`](./README.md).
 - **Google Fonts to Self-Hosted Zero-CLS Migration Example (`examples/google-fonts-migration.md`)**:
   - Added a complete before/after walkthrough for replacing external `fonts.googleapis.com` / `fonts.gstatic.com` requests with local `.woff2` binaries, batch multi-OS Tipo CLI overrides (`--dir`, `--fallback "SF Pro,Segoe UI,Arial"`, `--preload-out`), optional `unicodeRange` subsets via the programmatic API, immutable `/fonts/*` caching headers, and Chrome DevTools Network + Performance (`layout-shift`) CLS verification.
   - Linked [`examples/google-fonts-migration.md`](./examples/google-fonts-migration.md) from [`README.md`](./README.md) and added `examples` to `package.json` `files`.
