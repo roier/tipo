@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-27
+
+### Added
+- **Shopify Liquid Theme Snippet Generator (`generateShopifyLiquidSnippet`) & CLI `--liquid-out`**:
+  - Added `src/shopify.ts` (strict TypeScript, zero Node.js built-ins, exported from `src/index.ts` and `dist/tipo.min.js`) exposing `generateShopifyLiquidSnippet(input, options)` along with typed `ShopifyLiquidOptions`, `ShopifyLiquidThemeVariables`, and `GeneratedShopifyLiquidOutput`.
+  - Automatically rewrites local font URLs to Shopify's `{{ 'filename.woff2' | asset_url }}` filter (preserving explicit `https://` CDN URLs), selects primary non-italic regular/variable weights per family for `<link rel="preload">` (`preloadPrimaryOnly: true`) to avoid LCP contention, emits inline `<style>` `@font-face` + Tipo fallback overrides, and supports Dawn/Horizon `themeVariables` aliases (`--font-body-family`, `--font-heading-family`).
+  - Added `--liquid-out <file>` to `bin/tipo.mjs` for single-font and `--dir` batch theme snippet generation.
+- **Shopify Liquid Install Target (`--install shopify`) & Integration Guide (`guides/shopify-liquid.md`)**:
+  - Extended `INSTALL_TARGETS` and `generateInstallSnippets()` in `src/install.ts` with `'shopify'` (`assets/`, `snippets/tipo-fonts.liquid`, `{% render 'tipo-fonts' %}` in `layout/theme.liquid`, and `assets/base.css` variables).
+  - Added [`guides/shopify-liquid.md`](./guides/shopify-liquid.md) covering Shopify OS 2.0 themes (Dawn, Horizon, custom Liquid), avoiding duplicate font fetches, Dawn variable aliasing, and Chrome DevTools CLS verification.
+
 ## [1.5.0] - 2026-12-22
 
 ### Added

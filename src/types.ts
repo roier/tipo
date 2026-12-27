@@ -454,9 +454,44 @@ export interface GeneratedBatchFallbackOutput {
   themeSnippet?: string;
 }
 
-export type InstallFrameworkTarget = 'html' | 'tailwind' | 'vite' | 'nextjs';
+export type InstallFrameworkTarget = 'html' | 'tailwind' | 'vite' | 'nextjs' | 'shopify';
 
-export type InstallSnippetLanguage = 'bash' | 'html' | 'css' | 'ts' | 'tsx';
+export type InstallSnippetLanguage = 'bash' | 'html' | 'css' | 'ts' | 'tsx' | 'liquid';
+
+export interface ShopifyLiquidThemeVariables {
+  /** Optional CSS variable alias for body typography (e.g. '--font-body-family' in Shopify Dawn) */
+  body?: string;
+  /** Optional CSS variable alias for heading typography (e.g. '--font-heading-family' in Shopify Dawn) */
+  heading?: string;
+}
+
+export interface ShopifyLiquidOptions {
+  /** System fallback font name, cascade, or custom profile (used when input is ParsedFontMetrics) */
+  fallback?: FallbackInput;
+  /** Rewrite local/relative font URLs to Shopify's `{{ 'file.woff2' | asset_url }}` filter (default: true) */
+  useAssetUrl?: boolean;
+  /** In batch mode, preload only one primary regular/variable variant per family (default: true) */
+  preloadPrimaryOnly?: boolean;
+  /** Include explanatory Liquid `{%- comment -%}` header (default: true) */
+  includeComments?: boolean;
+  /** Optional Shopify theme CSS variable aliases (e.g. `{ body: '--font-body-family', heading: '--font-heading-family' }`) */
+  themeVariables?: ShopifyLiquidThemeVariables;
+}
+
+export interface GeneratedShopifyLiquidOutput {
+  /** Complete `snippets/tipo-fonts.liquid` output (comment + preload links + inline `<style>`) */
+  snippet: string;
+  /** Preload `<link rel="preload">` tags only */
+  preloadLiquid: string;
+  /** Inline `<style>` block with `@font-face`, fallback overrides, and `:root` `--font-*` tokens */
+  styleBlock: string;
+  /** Referenced font asset filenames in `assets/` */
+  assetFiles: string[];
+  /** Font asset filenames selected for `<link rel="preload">` */
+  preloadAssets: string[];
+  /** Generated `:root` CSS custom properties keyed by variable name */
+  fontVariables: Record<string, string>;
+}
 
 export interface InstallGuideOptions {
   /** Target framework / workflow (default: 'html') */

@@ -30,3 +30,9 @@ Planned milestones and incremental improvements for **[tipo](https://github.com/
 
 - [x] **Fallback visual audit report in `--json` output** — Include per-metric error margins (`xHeightRatio`, `capHeightRatio`, `ascentDeltaPercent`, `descentDeltaPercent`, `weightedAdvanceDeltaPercent`, `rating`) and automated actionable `warnings` when a chosen fallback deviates excessively. *(Shipped in `v1.2.0`)*
 - [x] **`CHANGELOG.md` & `v1.1.0` release** — Add `CHANGELOG.md`, align CLI/API documentation in `README.md`, run full `npm run check`, and tag `v1.1.0`. *(Shipped in `v1.1.0`)*
+
+## Platform Adapters, CI Budgets & Ecosystem
+
+- [x] **Shopify Liquid theme snippet generator (`generateShopifyLiquidSnippet`, `--liquid-out`, `--install shopify`, `guides/shopify-liquid.md`)** — Emit ready-to-render `snippets/tipo-fonts.liquid` templates with `{{ 'font.woff2' | asset_url }}` preloads, inline `<style>` `@font-face` + fallback overrides, optional Dawn/Horizon `--font-body-family` / `--font-heading-family` aliases, and a complete Shopify OS 2.0 theme integration guide. *(Shipped in `v1.6.0`)*
+- [ ] **CLI & programmatic CLS budget gate (`--check`, `--max-cls`)** — Add strict CI exit-code gating (`--max-cls <threshold>`, `--min-rating <rating>`) and a reusable GitHub Action workflow example so teams can fail builds when font-swap geometry diverges.
+- [ ] **SvelteKit & Nuxt font integration guides (`guides/sveltekit-nuxt.md`)** — Document zero-CLS self-hosted font preloading and `tipo/vite` wiring for SvelteKit (`%sveltekit.head%` + `vite.config.ts`) and Nuxt (`nuxt.config.ts` `app.head` + Vite plugin).

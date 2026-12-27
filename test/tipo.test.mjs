@@ -17,6 +17,7 @@ import {
   generateBatchFallbackCss,
   generateFallbackCss,
   generateInstallSnippets,
+  generateShopifyLiquidSnippet,
   INSTALL_TARGETS,
   OUTPUT_FORMATS,
   parseFont,
@@ -1379,8 +1380,8 @@ describe('Tipo v1.4 — SSR preload descriptors, criticalCss & SSR guide', () =>
 });
 
 describe('Tipo v1.5 — 3-step install snippet generator, CLI --install & guide', () => {
-  it('generates 3-step install snippets across html, tailwind, vite, and nextjs targets', () => {
-    assert.deepEqual(INSTALL_TARGETS, ['html', 'tailwind', 'vite', 'nextjs']);
+  it('generates 3-step install snippets across html, tailwind, vite, nextjs, and shopify targets', () => {
+    assert.deepEqual(INSTALL_TARGETS, ['html', 'tailwind', 'vite', 'nextjs', 'shopify']);
     const sansReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
     const generated = generateFallbackCss(sansReg, {
       fontFamily: 'Brand Sans',
@@ -1398,7 +1399,8 @@ describe('Tipo v1.5 — 3-step install snippet generator, CLI --install & guide'
       assert.equal(guide.steps[0].step, 1);
       assert.equal(guide.steps[1].step, 2);
       assert.equal(guide.steps[2].step, 3);
-      assert.match(guide.steps[0].code, /public\/fonts\/brand-sans\.ttf/);
+      const expectedDir = target === 'shopify' ? 'assets' : 'public/fonts';
+      assert.match(guide.steps[0].code, new RegExp(`${expectedDir}/brand-sans\\.ttf`));
       assert.match(guide.clsVerifySnippet, /PerformanceObserver/);
       assert.match(guide.clsVerifySnippet, /layout-shift/);
     }
@@ -1472,5 +1474,148 @@ describe('Tipo v1.5 — 3-step install snippet generator, CLI --install & guide'
     assert.match(guideDoc, /PerformanceObserver/);
     assert.match(guideDoc, /lab\.roier\.systems\/tipo/);
     assert.match(guideDoc, /blog\.roier\.systems\/tipo-zero-cls-self-hosted-fonts/);
+  });
+});
+
+describe('Tipo v1.6 — Shopify Liquid theme snippet generator, CLI --liquid-out & guide', () => {
+  it('generates Liquid snippets with asset_url, primary-only preloads, and Dawn themeVariables', () => {
+    const sansReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+    const sansBold = analyzeFontBuffer(
+      fs.readFileSync(path.join(LIBERATION_DIR, 'LiberationSans-Bold.ttf')),
+    );
+    const sansItalic = analyzeFontBuffer(
+      fs.readFileSync(path.join(LIBERATION_DIR, 'LiberationSans-Italic.ttf')),
+    );
+    const serifReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_SERIF));
+
+    // 1. Single-font ParsedFontMetrics input
+    const singleLiquid = generateShopifyLiquidSnippet(sansReg, {
+      fallback: ['SF Pro', 'Segoe UI', 'Arial'],
+    });
+    assert.match(singleLiquid.snippet, /\{%- comment -%\}/);
+    assert.match(
+      singleLiquid.preloadLiquid,
+      /<link rel="preload" href="\{\{ 'liberation-sans\.ttf' \| asset_url \}\}" as="font" type="font\/ttf" crossorigin="anonymous">/,
+    );
+    assert.match(
+      singleLiquid.styleBlock,
+      /src: url\('\{\{ "liberation-sans\.ttf" \| asset_url \}\}'\) format\('truetype'\);/,
+    );
+    assert.match(singleLiquid.styleBlock, /size-adjust:/);
+    assert.match(singleLiquid.styleBlock, /--font-liberation-sans:/);
+
+    // 2. Batch multi-family + multi-variant with preloadPrimaryOnly: true (default) & themeVariables
+    const batch = generateBatchFallbackCss(
+      [
+        { font: sansReg, fileName: 'LiberationSans-Regular.ttf' },
+        { font: sansBold, fileName: 'LiberationSans-Bold.ttf' },
+        { font: sansItalic, fileName: 'LiberationSans-Italic.ttf' },
+        { font: serifReg, fileName: 'LiberationSerif-Regular.ttf' },
+      ],
+      { fallback: ['SF Pro', 'Segoe UI', 'Arial'] },
+    );
+
+    const primaryOnly = generateShopifyLiquidSnippet(batch, {
+      themeVariables: {
+        body: '--font-body-family',
+        heading: '--font-heading-family',
+      },
+    });
+    assert.deepEqual(primaryOnly.assetFiles, [
+      'LiberationSans-Regular.ttf',
+      'LiberationSans-Bold.ttf',
+      'LiberationSans-Italic.ttf',
+      'LiberationSerif-Regular.ttf',
+    ]);
+    assert.deepEqual(primaryOnly.preloadAssets, [
+      'LiberationSans-Regular.ttf',
+      'LiberationSerif-Regular.ttf',
+    ]);
+    assert.match(
+      primaryOnly.styleBlock,
+      /--font-body-family: var\(--font-liberation-sans\);/,
+    );
+    assert.match(
+      primaryOnly.styleBlock,
+      /--font-heading-family: var\(--font-liberation-serif\);/,
+    );
+    assert.equal(primaryOnly.fontVariables['--font-body-family'], 'var(--font-liberation-sans)');
+    assert.equal(
+      primaryOnly.fontVariables['--font-heading-family'],
+      'var(--font-liberation-serif)',
+    );
+
+    // 3. preloadPrimaryOnly: false + includeComments: false + useAssetUrl: false
+    const allPreloadsRaw = generateShopifyLiquidSnippet(batch, {
+      preloadPrimaryOnly: false,
+      includeComments: false,
+      useAssetUrl: false,
+    });
+    assert.equal(allPreloadsRaw.preloadAssets.length, 4);
+    assert.doesNotMatch(allPreloadsRaw.snippet, /\{%- comment -%\}/);
+    assert.doesNotMatch(allPreloadsRaw.snippet, /asset_url/);
+    assert.match(allPreloadsRaw.preloadLiquid, /href="\/fonts\/LiberationSans-Bold\.ttf"/);
+
+    // 4. Remote https:// URLs are preserved even when useAssetUrl is true
+    const remoteSingle = generateFallbackCss(sansReg, {
+      fontFamily: 'Remote Sans',
+      src: 'https://cdn.example.com/fonts/remote-sans.woff2',
+    });
+    const remoteLiquid = generateShopifyLiquidSnippet(remoteSingle);
+    assert.match(
+      remoteLiquid.preloadLiquid,
+      /href="https:\/\/cdn\.example\.com\/fonts\/remote-sans\.woff2"/,
+    );
+    assert.doesNotMatch(remoteLiquid.snippet, /asset_url/);
+  });
+
+  it('supports CLI --liquid-out, --install shopify, CDN export, and guides/shopify-liquid.md', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tipo-shopify-test-'));
+    try {
+      const liquidOut = path.join(tmpDir, 'snippets/tipo-fonts.liquid');
+      execFileSync(
+        process.execPath,
+        [
+          cliPath,
+          '--dir',
+          LIBERATION_DIR,
+          '--fallback',
+          'SF Pro,Segoe UI,Arial',
+          '--liquid-out',
+          liquidOut,
+        ],
+        { encoding: 'utf8' },
+      );
+
+      assert.ok(fs.existsSync(liquidOut), 'Expected snippets/tipo-fonts.liquid on disk');
+      const liquidContent = fs.readFileSync(liquidOut, 'utf8');
+      assert.match(liquidContent, /<link rel="preload" href="\{\{ 'LiberationSans-Regular\.ttf' \| asset_url \}\}"/);
+      assert.match(liquidContent, /src: url\('\{\{ "LiberationSans-Regular\.ttf" \| asset_url \}\}'\)/);
+      assert.match(liquidContent, /--font-liberation-sans:/);
+
+      const cliInstallText = execFileSync(
+        process.execPath,
+        [cliPath, LIBERATION_SANS, '--name', 'Brand Sans', '--install', 'shopify'],
+        { encoding: 'utf8' },
+      );
+      assert.match(cliInstallText, /Tipo 3-Step Install \(Brand Sans -> shopify\)/);
+      assert.match(cliInstallText, /\{% render 'tipo-fonts' %\}/);
+      assert.match(cliInstallText, /--font-body-family/);
+
+      // Verify CDN bundle exports generateShopifyLiquidSnippet
+      const cdnModule = await import('../dist/tipo.min.js');
+      assert.equal(typeof cdnModule.generateShopifyLiquidSnippet, 'function');
+
+      // Verify guide
+      const shopifyGuidePath = path.join(rootDir, 'guides/shopify-liquid.md');
+      assert.ok(fs.existsSync(shopifyGuidePath), 'Expected guides/shopify-liquid.md');
+      const guideDoc = fs.readFileSync(shopifyGuidePath, 'utf8');
+      assert.match(guideDoc, /asset_url/);
+      assert.match(guideDoc, /\{% render 'tipo-fonts' %\}/);
+      assert.match(guideDoc, /lab\.roier\.systems\/tipo/);
+      assert.match(guideDoc, /blog\.roier\.systems\/tipo-zero-cls-self-hosted-fonts/);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -36,7 +36,7 @@
 Get from a raw `.woff2` file to verified `CLS ≈ 0.000` in Plain HTML, Tailwind v4, Vite, or Next.js:
 
 1. **Place `.woff2` in `public/fonts/`** — Self-host your font binary (zero Google Fonts network waterfall).
-2. **Add `<link rel="preload">` + generated `@font-face` overrides** — Drop the font at **[lab.roier.systems/tipo](https://lab.roier.systems/tipo)** or run `npx github:roier/tipo ./public/fonts/brand-sans.woff2 --install html|tailwind|vite|nextjs`.
+2. **Add `<link rel="preload">` + generated `@font-face` overrides** — Drop the font at **[lab.roier.systems/tipo](https://lab.roier.systems/tipo)** or run `npx github:roier/tipo ./public/fonts/brand-sans.woff2 --install html|tailwind|vite|nextjs|shopify`.
 3. **Apply `--font-*` CSS variables & verify `CLS ≈ 0.000`** — Apply `var(--font-brand-sans)` (or `font-brand-sans` in Tailwind v4) and confirm zero `layout-shift` entries in Chrome DevTools.
 
 Read the complete copy-paste walkthrough in **[`guides/install-in-your-site.md`](./guides/install-in-your-site.md)**.
@@ -132,7 +132,8 @@ npx github:roier/tipo ./path/to/Font.woff2 \
 | `--display <value>` | | CSS `font-display` value (default: `swap`) |
 | `--out <file>` | `-o` | Write generated CSS, tokens, or JSON directly to disk |
 | `--preload-out <file>` | | Write HTML `<link rel="preload" as="font" ...>` manifest to disk |
-| `--install <target>` | | Print copy-paste 3-step install snippets (`html`, `tailwind`, `vite`, or `nextjs`) |
+| `--liquid-out <file>` | | Write ready-to-render Shopify Liquid snippet (`snippets/tipo-fonts.liquid`) using `asset_url` |
+| `--install <target>` | | Print copy-paste 3-step install snippets (`html`, `tailwind`, `vite`, `nextjs`, or `shopify`) |
 | `--json` | | Emit structured JSON with raw metrics, `fvar` axes, charset metadata, overrides, visual `audit` report, CLS estimate, CSS, and preload tag |
 | `--no-comments` | | Omit header metric comments from generated CSS |
 | `--help` | `-h` | Display CLI help |
@@ -164,7 +165,8 @@ Every `calculateFallbackMetrics()` result and `--json` payload includes an `audi
 
 ### Interactive CLS Swap Benchmark & Migration Guide
 
-- **3-Step Website Install Guide**: Follow [`guides/install-in-your-site.md`](./guides/install-in-your-site.md) (or use the interactive 3-step installer at [lab.roier.systems/tipo](https://lab.roier.systems/tipo)) for Plain HTML, Tailwind v4, Vite, and Next.js copy-paste setups.
+- **3-Step Website Install Guide**: Follow [`guides/install-in-your-site.md`](./guides/install-in-your-site.md) (or use the interactive 3-step installer at [lab.roier.systems/tipo](https://lab.roier.systems/tipo)) for Plain HTML, Tailwind v4, Vite, Next.js, and Shopify Liquid copy-paste setups.
+- **Shopify Liquid Theme Guide**: Follow [`guides/shopify-liquid.md`](./guides/shopify-liquid.md) (or run `--liquid-out ./snippets/tipo-fonts.liquid`) for Dawn, Horizon, and custom OS 2.0 themes.
 - **CLS Swap Benchmark**: Open [`examples/cls-benchmark.html`](./examples/cls-benchmark.html) directly in any browser (zero build, zero external dependencies) to compare a raw system fallback against Tipo overrides side by side with live `PerformanceObserver` (`layout-shift`) telemetry.
 - **Google Fonts Migration**: Follow [`examples/google-fonts-migration.md`](./examples/google-fonts-migration.md) to replace `fonts.googleapis.com` stylesheets with self-hosted `.woff2` files, Tipo-generated multi-OS fallback overrides, `unicodeRange` subsets, and Chrome DevTools CLS verification.
 
@@ -306,6 +308,20 @@ See [`guides/ssr-frameworks.md`](./guides/ssr-frameworks.md) for copy-paste Next
 
 ---
 
+## Shopify Liquid Themes (`--liquid-out` & `generateShopifyLiquidSnippet`)
+
+Generate a self-contained `snippets/tipo-fonts.liquid` template using Shopify's `{{ 'file.woff2' | asset_url }}` filter, `<link rel="preload">` for primary weights, inline `@font-face` + fallback overrides, and `:root` `--font-*` tokens:
+
+```bash
+npx github:roier/tipo --dir ./assets \
+  --fallback "SF Pro,Segoe UI,Arial" \
+  --liquid-out ./snippets/tipo-fonts.liquid
+```
+
+Then include `{% render 'tipo-fonts' %}` inside `layout/theme.liquid` `<head>`. See the complete Dawn / Horizon walkthrough in [`guides/shopify-liquid.md`](./guides/shopify-liquid.md).
+
+---
+
 ## Browser CDN & JavaScript / TypeScript API
 
 Tipo's ESM bundles (`dist/index.mjs` and minified CDN build `dist/tipo.min.js`) have **zero Node.js built-in imports** and run identically in the browser (over `ArrayBuffer` / `Uint8Array`) and in Node.js.
@@ -318,7 +334,7 @@ Or import directly from jsDelivr with zero build step:
 
 ```html
 <script type="module">
-  import { analyzeFontBuffer, generateFallbackCss, generateInstallSnippets } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.5.0/dist/tipo.min.js';
+  import { analyzeFontBuffer, generateFallbackCss, generateInstallSnippets, generateShopifyLiquidSnippet } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.6.0/dist/tipo.min.js';
 </script>
 ```
 

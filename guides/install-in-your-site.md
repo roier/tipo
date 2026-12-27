@@ -22,7 +22,7 @@ Eliminate web font layout shifts (`CLS ≈ 0.000`) on any website in under five 
 > npx github:roier/tipo ./public/fonts/brand-sans.woff2 --install tailwind
 > ```
 >
-> Supported `--install` targets: `html`, `tailwind`, `vite`, `nextjs`.
+> Supported `--install` targets: `html`, `tailwind`, `vite`, `nextjs`, `shopify` (see also [`guides/shopify-liquid.md`](./shopify-liquid.md)).
 
 ---
 

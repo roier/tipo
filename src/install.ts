@@ -1,4 +1,5 @@
 import { generateFallbackCss } from './css.js';
+import { generateShopifyLiquidSnippet } from './shopify.js';
 import {
   FallbackCalculationResult,
   GeneratedBatchFallbackOutput,
@@ -17,6 +18,7 @@ export const INSTALL_TARGETS: readonly InstallFrameworkTarget[] = [
   'tailwind',
   'vite',
   'nextjs',
+  'shopify',
 ];
 
 const CLS_VERIFY_SNIPPET = [
@@ -182,7 +184,8 @@ export function generateInstallSnippets(
     target !== 'html' &&
     target !== 'tailwind' &&
     target !== 'vite' &&
-    target !== 'nextjs'
+    target !== 'nextjs' &&
+    target !== 'shopify'
   ) {
     throw new TipoError(
       'INVALID_OPTION',
@@ -454,6 +457,82 @@ export function generateInstallSnippets(
             '};',
             '',
             'export default nextConfig;',
+          ].join('\n'),
+          secondaryFileLabel: 'CLS Verification (Console)',
+          secondaryLanguage: 'ts',
+          secondaryCode: CLS_VERIFY_SNIPPET,
+        },
+      ],
+    };
+  }
+
+  if (target === 'shopify') {
+    const shopifyDir = stripTrailingSlash(options.fontsDir?.trim() || 'assets');
+    const shopifyFilePath = `${shopifyDir}/${ctx.fileName}`;
+    const snippetPath = options.cssPath?.trim() || 'snippets/tipo-fonts.liquid';
+    const liquidOutput = generateShopifyLiquidSnippet(input, {
+      fallback: options.fallback,
+    });
+
+    const themeLiquidSnippet = [
+      '{%- comment -%} layout/theme.liquid (<head>) {%- endcomment -%}',
+      '<head>',
+      "  {% render 'tipo-fonts' %}",
+      '  {{ content_for_header }}',
+      '</head>',
+    ].join('\n');
+
+    return {
+      target,
+      fontFamily: ctx.fontFamily,
+      slug: ctx.slug,
+      cssVariable: ctx.cssVariable,
+      fontFamilyStack: ctx.fontFamilyStack,
+      clsVerifySnippet: CLS_VERIFY_SNIPPET,
+      steps: [
+        {
+          step: 1,
+          title: 'Place .woff2 in assets/ & generate tipo-fonts.liquid',
+          description:
+            "Copy your self-hosted font binary into your Shopify theme's assets/ directory and emit snippets/tipo-fonts.liquid via Tipo.",
+          fileLabel: shopifyFilePath,
+          language: 'bash',
+          code: [
+            `cp ./path/to/${ctx.fileName} ${shopifyFilePath}`,
+            '',
+            `npx github:roier/tipo ./${shopifyFilePath} \\`,
+            `  --name "${escapeDoubleQuoted(ctx.fontFamily)}" \\`,
+            `  --fallback "${escapeDoubleQuoted(fallbackCliArg)}" \\`,
+            `  --liquid-out ${snippetPath}`,
+          ].join('\n'),
+        },
+        {
+          step: 2,
+          title: "Render {% render 'tipo-fonts' %} in layout/theme.liquid",
+          description:
+            "Save the Liquid snippet with {{ '...' | asset_url }} preloads and inline @font-face overrides, then render it inside layout/theme.liquid <head>.",
+          fileLabel: snippetPath,
+          language: 'liquid',
+          code: liquidOutput.snippet,
+          secondaryFileLabel: 'layout/theme.liquid (<head>)',
+          secondaryLanguage: 'liquid',
+          secondaryCode: themeLiquidSnippet,
+        },
+        {
+          step: 3,
+          title: 'Apply --font-* CSS variable & verify CLS ≈ 0.000',
+          description:
+            'Map your Shopify theme typography tokens (e.g. Dawn --font-body-family) or body styles to var(--font-*) and confirm zero layout shift.',
+          fileLabel: 'assets/base.css',
+          language: 'css',
+          code: [
+            ':root {',
+            `  --font-body-family: var(${ctx.cssVariable});`,
+            '}',
+            '',
+            'body {',
+            `  font-family: var(${ctx.cssVariable});`,
+            '}',
           ].join('\n'),
           secondaryFileLabel: 'CLS Verification (Console)',
           secondaryLanguage: 'ts',

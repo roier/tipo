@@ -10,12 +10,13 @@ import {
   generateBatchFallbackCss,
   generateFallbackCss,
   generateInstallSnippets,
+  generateShopifyLiquidSnippet,
   INSTALL_TARGETS,
   OUTPUT_FORMATS,
   TipoError,
 } from '../dist/index.mjs';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const SUPPORTED_EXTENSIONS = new Set(['.ttf', '.otf', '.woff', '.woff2']);
 
 const HELP_TEXT = `
@@ -48,6 +49,7 @@ Options:
       --no-comments        Omit explanatory comments from generated CSS
   -o, --out <file>         Write output (CSS, tokens, or JSON) to a file
       --preload-out <file> Write HTML <link rel="preload"> manifest to a file
+      --liquid-out <file>  Write Shopify Liquid snippet (snippets/tipo-fonts.liquid)
       --install <target>   Print 3-step install snippets (${INSTALL_TARGETS.join(' | ')})
       --json               Output structured JSON (metrics, axes, overrides, audit, CLS, CSS)
   -v, --version            Print version
@@ -56,6 +58,7 @@ Options:
 Examples:
   npx github:roier/tipo ./fonts/BrandSans.woff2 --fallback "SF Pro,Segoe UI,Arial" --name "Brand Sans"
   npx github:roier/tipo --dir ./public/fonts --out ./styles/fonts.css --preload-out ./styles/preload.html
+  npx github:roier/tipo --dir ./assets --liquid-out ./snippets/tipo-fonts.liquid
   npx github:roier/tipo ./public/fonts/*.woff2 --format tailwind --out ./styles/fonts.css
   npx github:roier/tipo ./fonts/Editorial.otf --format panda --charset latin-ext --json
 `.trimStart();
@@ -177,6 +180,7 @@ try {
       display: { type: 'string' },
       out: { type: 'string', short: 'o' },
       'preload-out': { type: 'string' },
+      'liquid-out': { type: 'string' },
       install: { type: 'string' },
       json: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: true },
@@ -346,7 +350,8 @@ try {
       values.install !== 'html' &&
       values.install !== 'tailwind' &&
       values.install !== 'vite' &&
-      values.install !== 'nextjs'
+      values.install !== 'nextjs' &&
+      values.install !== 'shopify'
     ) {
       fail(
         `Invalid --install "${values.install}". Expected: ${INSTALL_TARGETS.join(', ')}.`,
@@ -393,8 +398,21 @@ try {
       ? generateInstallSnippets(batchOutput, { target: installTarget })
       : undefined;
 
+    const shopifyLiquid =
+      typeof values['liquid-out'] === 'string'
+        ? generateShopifyLiquidSnippet(batchOutput, { includeComments })
+        : undefined;
+
     const payload = values.json
-      ? `${JSON.stringify(installGuide ? { ...batchOutput, install: installGuide } : batchOutput, null, 2)}\n`
+      ? `${JSON.stringify(
+          {
+            ...batchOutput,
+            ...(installGuide ? { install: installGuide } : {}),
+            ...(shopifyLiquid ? { shopifyLiquid } : {}),
+          },
+          null,
+          2,
+        )}\n`
       : installGuide
         ? formatInstallGuideText(installGuide)
         : `${batchOutput.css}\n`;
@@ -404,12 +422,18 @@ try {
       writeTextFile(preloadPath, `${batchOutput.preloadHtml}\n`);
     }
 
+    if (shopifyLiquid && typeof values['liquid-out'] === 'string') {
+      const liquidPath = path.resolve(process.cwd(), values['liquid-out']);
+      writeTextFile(liquidPath, `${shopifyLiquid.snippet}\n`);
+    }
+
+    const familyNames = batchOutput.families
+      .map((f) => `${f.fontFamily} (${f.variants.length})`)
+      .join(', ');
+
     if (typeof values.out === 'string') {
       const outPath = path.resolve(process.cwd(), values.out);
       writeTextFile(outPath, payload);
-      const familyNames = batchOutput.families
-        .map((f) => `${f.fontFamily} (${f.variants.length})`)
-        .join(', ');
       process.stderr.write(
         [
           `Wrote batch ${values.json ? 'JSON' : batchOutput.format.toUpperCase()} to ${outPath}`,
@@ -418,6 +442,21 @@ try {
           ...(typeof values['preload-out'] === 'string'
             ? [`Wrote preload manifest to ${path.resolve(process.cwd(), values['preload-out'])}`]
             : []),
+          ...(typeof values['liquid-out'] === 'string'
+            ? [
+                `Wrote Shopify Liquid snippet to ${path.resolve(process.cwd(), values['liquid-out'])}`,
+              ]
+            : []),
+          '',
+        ].join('\n'),
+      );
+    } else if (shopifyLiquid && !values.json && !installGuide) {
+      process.stderr.write(
+        [
+          `Wrote Shopify Liquid snippet to ${path.resolve(process.cwd(), String(values['liquid-out']))}`,
+          `Families (${batchOutput.families.length}): ${familyNames}`,
+          `Assets (${shopifyLiquid.assetFiles.length}): ${shopifyLiquid.assetFiles.join(', ')}`,
+          `Preloads (${shopifyLiquid.preloadAssets.length}): ${shopifyLiquid.preloadAssets.join(', ')}`,
           '',
         ].join('\n'),
       );
@@ -457,8 +496,21 @@ try {
       ? generateInstallSnippets(output, { target: installTarget })
       : undefined;
 
+    const shopifyLiquid =
+      typeof values['liquid-out'] === 'string'
+        ? generateShopifyLiquidSnippet(output, { includeComments })
+        : undefined;
+
     const payload = values.json
-      ? `${JSON.stringify(installGuide ? { ...output, install: installGuide } : output, null, 2)}\n`
+      ? `${JSON.stringify(
+          {
+            ...output,
+            ...(installGuide ? { install: installGuide } : {}),
+            ...(shopifyLiquid ? { shopifyLiquid } : {}),
+          },
+          null,
+          2,
+        )}\n`
       : installGuide
         ? formatInstallGuideText(installGuide)
         : `${output.css}\n`;
@@ -466,6 +518,11 @@ try {
     if (typeof values['preload-out'] === 'string') {
       const preloadPath = path.resolve(process.cwd(), values['preload-out']);
       writeTextFile(preloadPath, `${output.preloadHtml}\n`);
+    }
+
+    if (shopifyLiquid && typeof values['liquid-out'] === 'string') {
+      const liquidPath = path.resolve(process.cwd(), values['liquid-out']);
+      writeTextFile(liquidPath, `${shopifyLiquid.snippet}\n`);
     }
 
     const axisSummary =
@@ -492,6 +549,22 @@ try {
           ...(typeof values['preload-out'] === 'string'
             ? [`Wrote preload manifest to ${path.resolve(process.cwd(), values['preload-out'])}`]
             : []),
+          ...(typeof values['liquid-out'] === 'string'
+            ? [
+                `Wrote Shopify Liquid snippet to ${path.resolve(process.cwd(), values['liquid-out'])}`,
+              ]
+            : []),
+          '',
+        ].join('\n'),
+      );
+    } else if (shopifyLiquid && !values.json && !installGuide) {
+      const { overrides, cls, audit } = output.calculation;
+      process.stderr.write(
+        [
+          `Wrote Shopify Liquid snippet to ${path.resolve(process.cwd(), String(values['liquid-out']))}`,
+          `Font: ${font.family} (${font.format.toUpperCase()}, UPM ${font.unitsPerEm}, charset ${font.charset}${axisSummary}) -> Fallback: ${fallbackSummary}`,
+          `Overrides: size-adjust ${overrides.sizeAdjustPercent} | ascent ${overrides.ascentOverridePercent} | descent ${overrides.descentOverridePercent} | line-gap ${overrides.lineGapOverridePercent}`,
+          `Audit: ${audit.rating.toUpperCase()} | ${cls.summary}`,
           '',
         ].join('\n'),
       );

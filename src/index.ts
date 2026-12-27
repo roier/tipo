@@ -34,6 +34,8 @@ export {
   INSTALL_TARGETS,
 } from './install.js';
 
+export { generateShopifyLiquidSnippet } from './shopify.js';
+
 export { TipoError } from './types.js';
 
 export type {
@@ -60,6 +62,7 @@ export type {
   GeneratedBatchFallbackOutput,
   GeneratedFallbackOutput,
   GeneratedInstallGuide,
+  GeneratedShopifyLiquidOutput,
   GenericFontFamily,
   HeadTableMetrics,
   HheaTableMetrics,
@@ -76,6 +79,8 @@ export type {
   ParsedFontTables,
   ParseFontOptions,
   PreloadLinkDescriptor,
+  ShopifyLiquidOptions,
+  ShopifyLiquidThemeVariables,
   SingleFallbackInput,
   TipoErrorCode,
   VariableFontMetrics,
