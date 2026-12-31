@@ -9,9 +9,13 @@ import { deflateSync } from 'node:zlib';
 
 import {
   analyzeFontBuffer,
+  assertClsBudget,
+  AUDIT_RATINGS,
   calculateFallbackMetrics,
   CHARSET_PRESETS,
+  DEFAULT_CLS_BUDGET,
   detectFontFormat,
+  evaluateClsBudget,
   FALLBACK_FONT_NAMES,
   FALLBACK_FONTS,
   generateBatchFallbackCss,
@@ -1617,5 +1621,212 @@ describe('Tipo v1.6 — Shopify Liquid theme snippet generator, CLI --liquid-out
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Tipo v1.7 — CLI & programmatic CLS budget gate (--check, --max-cls, --min-rating)', () => {
+  it('evaluates and asserts CLS budget thresholds across single, cascade, and batch inputs', () => {
+    const sansReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_SANS));
+    const sansBold = analyzeFontBuffer(
+      fs.readFileSync(path.join(LIBERATION_DIR, 'LiberationSans-Bold.ttf')),
+    );
+    const monoReg = analyzeFontBuffer(fs.readFileSync(LIBERATION_MONO));
+
+    // 1. Liberation Sans -> Arial passes strict defaults and 'excellent' rating
+    const goodSingle = generateFallbackCss(sansReg, { fallback: 'Arial' });
+    const goodReport = evaluateClsBudget(goodSingle, { maxCls: 0.5, minRating: 'excellent' });
+    assert.equal(goodReport.passed, true);
+    assert.equal(goodReport.summary.totalChecks, 1);
+    assert.equal(goodReport.summary.passedChecks, 1);
+    assert.equal(goodReport.summary.failedChecks, 0);
+    assert.equal(goodReport.summary.worstRating, 'excellent');
+    assert.equal(assertClsBudget(goodSingle, { maxCls: 0.5, minRating: 'excellent' }).passed, true);
+
+    // 2. Also accepts ParsedFontMetrics and FallbackCalculationResult directly
+    assert.equal(evaluateClsBudget(sansReg).passed, true);
+    const sansCalc = calculateFallbackMetrics(sansReg, 'Arial');
+    assert.equal(evaluateClsBudget(sansCalc, { maxCls: 0.1, minRating: 'excellent' }).passed, true);
+
+    // 3. Mismatched monospace font -> SF Pro fails maxCls, minRating, and maxSizeAdjustSpreadPercent
+    const badSingle = generateFallbackCss(monoReg, { fallback: 'SF Pro' });
+    const badReport = evaluateClsBudget(badSingle, {
+      maxCls: 2.0,
+      minRating: 'good',
+      maxSizeAdjustSpreadPercent: 25,
+    });
+    assert.equal(badReport.passed, false);
+    assert.equal(badReport.summary.failedChecks, 1);
+    assert.equal(badReport.failures.length, 1);
+    assert.deepEqual(
+      badReport.failures[0].violations.map((v) => v.code),
+      ['MAX_CLS_EXCEEDED', 'MIN_RATING_NOT_MET', 'MAX_SIZE_ADJUST_SPREAD_EXCEEDED'],
+    );
+    assert.throws(
+      () => assertClsBudget(badSingle),
+      (err) => err instanceof TipoError && err.code === 'CLS_BUDGET_EXCEEDED',
+    );
+
+    // 4. Batch multi-OS cascade + variant deduplication + includeVariants toggle
+    const batch = generateBatchFallbackCss(
+      [
+        { font: sansReg, fileName: 'LiberationSans-Regular.ttf' },
+        { font: sansBold, fileName: 'LiberationSans-Bold.ttf' },
+      ],
+      { fallback: ['SF Pro', 'Segoe UI', 'Arial'] },
+    );
+    const withVariants = evaluateClsBudget(batch, { maxCls: 2.0, minRating: 'warn' });
+    // 3 cascade fallbacks on Regular + 1 non-duplicate Bold check against primary (SF Pro) = 4
+    assert.equal(withVariants.summary.totalChecks, 4);
+    assert.equal(withVariants.passed, true);
+
+    const repOnly = evaluateClsBudget(batch, {
+      maxCls: 2.0,
+      minRating: 'good',
+      includeVariants: false,
+    });
+    assert.equal(repOnly.summary.totalChecks, 3);
+    assert.equal(repOnly.passed, true);
+
+    // 5. Validation errors
+    assert.throws(
+      () => evaluateClsBudget(sansReg, { maxCls: -1 }),
+      (err) => err instanceof TipoError && err.code === 'INVALID_OPTION',
+    );
+    assert.throws(
+      () =>
+        evaluateClsBudget(sansReg, {
+          minRating: /** @type {any} */ ('perfect'),
+        }),
+      (err) => err instanceof TipoError && err.code === 'INVALID_OPTION',
+    );
+    assert.throws(
+      () =>
+        evaluateClsBudget({
+          format: 'css',
+          totalFonts: 0,
+          families: [],
+          css: '',
+          criticalCss: '',
+          preloadHtml: '',
+          preloadLinks: [],
+        }),
+      (err) => err instanceof TipoError && err.code === 'EMPTY_INPUT',
+    );
+
+    assert.deepEqual(AUDIT_RATINGS, ['excellent', 'good', 'warn']);
+    assert.equal(DEFAULT_CLS_BUDGET.maxCls, 2.5);
+    assert.equal(DEFAULT_CLS_BUDGET.minRating, 'good');
+  });
+
+  it('enforces CLI --check, --max-cls, --min-rating exit codes, JSON budget, CDN & CI workflow', async () => {
+    // 1. Passing CLI --check + --max-cls + --min-rating
+    const passJson = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          cliPath,
+          LIBERATION_SANS,
+          '--fallback',
+          'Arial',
+          '--check',
+          '--max-cls',
+          '0.5%',
+          '--min-rating',
+          'excellent',
+          '--json',
+        ],
+        { encoding: 'utf8' },
+      ),
+    );
+    assert.equal(passJson.budget.passed, true);
+    assert.equal(passJson.budget.thresholds.maxCls, 0.5);
+    assert.equal(passJson.budget.thresholds.minRating, 'excellent');
+
+    // 2. Failing CLI --max-cls (implicitly enables --check) exits non-zero and prints JSON + stderr summary
+    let failedExitCode = 0;
+    let failedStdout = '';
+    let failedStderr = '';
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          cliPath,
+          LIBERATION_MONO,
+          '--fallback',
+          'SF Pro',
+          '--max-cls',
+          '1.0',
+          '--min-rating',
+          'good',
+          '--json',
+        ],
+        { encoding: 'utf8' },
+      );
+    } catch (err) {
+      const e = /** @type {{ status?: number; stdout?: string; stderr?: string }} */ (err);
+      failedExitCode = e.status ?? 0;
+      failedStdout = e.stdout ?? '';
+      failedStderr = e.stderr ?? '';
+    }
+    assert.equal(failedExitCode, 1);
+    const failJson = JSON.parse(failedStdout);
+    assert.equal(failJson.budget.passed, false);
+    assert.equal(failJson.budget.summary.failedChecks, 1);
+    assert.match(failedStderr, /CLS Budget Gate FAILED/);
+
+    // 3. Batch --dir failure exits 1 with human-readable report on stderr
+    let batchFailCode = 0;
+    let batchFailStderr = '';
+    try {
+      execFileSync(
+        process.execPath,
+        [cliPath, '--dir', LIBERATION_DIR, '--fallback', 'SF Pro', '--check', '--max-cls', '2.0'],
+        { encoding: 'utf8' },
+      );
+    } catch (err) {
+      const e = /** @type {{ status?: number; stderr?: string }} */ (err);
+      batchFailCode = e.status ?? 0;
+      batchFailStderr = e.stderr ?? '';
+    }
+    assert.equal(batchFailCode, 1);
+    assert.match(batchFailStderr, /CLS Budget Gate: FAILED/);
+    assert.match(batchFailStderr, /\[FAIL\]/);
+
+    // 4. Invalid --max-cls / --min-rating exits 1 cleanly
+    assert.throws(() =>
+      execFileSync(process.execPath, [cliPath, LIBERATION_SANS, '--max-cls', '-2'], {
+        stdio: 'pipe',
+      }),
+    );
+    assert.throws(() =>
+      execFileSync(process.execPath, [cliPath, LIBERATION_SANS, '--min-rating', 'nope'], {
+        stdio: 'pipe',
+      }),
+    );
+
+    // 5. CDN bundle exports budget API
+    const cdnModule = await import('../dist/tipo.min.js');
+    assert.equal(typeof cdnModule.evaluateClsBudget, 'function');
+    assert.equal(typeof cdnModule.assertClsBudget, 'function');
+    assert.deepEqual(cdnModule.DEFAULT_CLS_BUDGET, { maxCls: 2.5, minRating: 'good' });
+
+    // 6. GitHub Action workflow example & CI guide exist with live links
+    const workflowPath = path.join(rootDir, 'examples/github-action-cls-budget.yml');
+    assert.ok(fs.existsSync(workflowPath), 'Expected examples/github-action-cls-budget.yml');
+    const workflowYml = fs.readFileSync(workflowPath, 'utf8');
+    assert.match(workflowYml, /workflow_call:/);
+    assert.match(workflowYml, /--check/);
+    assert.match(workflowYml, /--max-cls/);
+    assert.match(workflowYml, /--min-rating/);
+    assert.match(workflowYml, /lab\.roier\.systems\/tipo/);
+    assert.match(workflowYml, /blog\.roier\.systems\/tipo-zero-cls-self-hosted-fonts/);
+
+    const ciGuidePath = path.join(rootDir, 'guides/ci-cls-budget.md');
+    assert.ok(fs.existsSync(ciGuidePath), 'Expected guides/ci-cls-budget.md');
+    const ciGuide = fs.readFileSync(ciGuidePath, 'utf8');
+    assert.match(ciGuide, /evaluateClsBudget/);
+    assert.match(ciGuide, /assertClsBudget/);
+    assert.match(ciGuide, /lab\.roier\.systems\/tipo/);
+    assert.match(ciGuide, /blog\.roier\.systems\/tipo-zero-cls-self-hosted-fonts/);
   });
 });

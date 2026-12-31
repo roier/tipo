@@ -36,6 +36,14 @@ export {
 
 export { generateShopifyLiquidSnippet } from './shopify.js';
 
+export {
+  assertClsBudget,
+  AUDIT_RATINGS,
+  DEFAULT_CLS_BUDGET,
+  evaluateClsBudget,
+} from './budget.js';
+export type { ClsBudgetInput } from './budget.js';
+
 export { TipoError } from './types.js';
 
 export type {
@@ -44,6 +52,13 @@ export type {
   BatchFontVariantOutput,
   CharsetPreset,
   CharWidthSample,
+  ClsBudgetCheckEntry,
+  ClsBudgetOptions,
+  ClsBudgetReport,
+  ClsBudgetSummary,
+  ClsBudgetThresholds,
+  ClsBudgetViolation,
+  ClsBudgetViolationCode,
   ClsEstimate,
   FallbackAuditRating,
   FallbackCalculationResult,

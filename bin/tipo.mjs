@@ -5,7 +5,10 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   analyzeFontBuffer,
+  AUDIT_RATINGS,
   CHARSET_PRESETS,
+  DEFAULT_CLS_BUDGET,
+  evaluateClsBudget,
   FALLBACK_FONT_NAMES,
   generateBatchFallbackCss,
   generateFallbackCss,
@@ -16,7 +19,7 @@ import {
   TipoError,
 } from '../dist/index.mjs';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const SUPPORTED_EXTENSIONS = new Set(['.ttf', '.otf', '.woff', '.woff2']);
 
 const HELP_TEXT = `
@@ -51,6 +54,9 @@ Options:
       --preload-out <file> Write HTML <link rel="preload"> manifest to a file
       --liquid-out <file>  Write Shopify Liquid snippet (snippets/tipo-fonts.liquid)
       --install <target>   Print 3-step install snippets (${INSTALL_TARGETS.join(' | ')})
+      --check              Fail with exit code 1 if any font exceeds the CLS budget gate
+      --max-cls <percent>  Max allowed residual shift % (default: ${DEFAULT_CLS_BUDGET.maxCls}; implies --check)
+      --min-rating <level> Min required audit rating: ${AUDIT_RATINGS.join(' | ')} (default: ${DEFAULT_CLS_BUDGET.minRating}; implies --check)
       --json               Output structured JSON (metrics, axes, overrides, audit, CLS, CSS)
   -v, --version            Print version
   -h, --help               Show this help message
@@ -58,6 +64,7 @@ Options:
 Examples:
   npx github:roier/tipo ./fonts/BrandSans.woff2 --fallback "SF Pro,Segoe UI,Arial" --name "Brand Sans"
   npx github:roier/tipo --dir ./public/fonts --out ./styles/fonts.css --preload-out ./styles/preload.html
+  npx github:roier/tipo --dir ./public/fonts --check --max-cls 2.0 --min-rating good
   npx github:roier/tipo --dir ./assets --liquid-out ./snippets/tipo-fonts.liquid
   npx github:roier/tipo ./public/fonts/*.woff2 --format tailwind --out ./styles/fonts.css
   npx github:roier/tipo ./fonts/Editorial.otf --format panda --charset latin-ext --json
@@ -182,6 +189,9 @@ try {
       'preload-out': { type: 'string' },
       'liquid-out': { type: 'string' },
       install: { type: 'string' },
+      check: { type: 'boolean', default: false },
+      'max-cls': { type: 'string' },
+      'min-rating': { type: 'string' },
       json: { type: 'boolean', default: false },
       comments: { type: 'boolean', default: true },
       'no-comments': { type: 'boolean', default: false },
@@ -257,6 +267,71 @@ if (resolvedFiles.length > 1) {
 /** @typedef {import('../dist/index.mjs').BatchFontEntry} BatchFontEntry */
 /** @typedef {import('../dist/index.mjs').InstallFrameworkTarget} InstallFrameworkTarget */
 /** @typedef {import('../dist/index.mjs').GeneratedInstallGuide} GeneratedInstallGuide */
+/** @typedef {import('../dist/index.mjs').FallbackAuditRating} FallbackAuditRating */
+/** @typedef {import('../dist/index.mjs').ClsBudgetReport} ClsBudgetReport */
+
+/**
+ * Formats a CLS budget gate report for CI / stderr output.
+ * @param {ClsBudgetReport} report
+ * @returns {string}
+ */
+function formatBudgetReportText(report) {
+  const status = report.passed ? 'PASSED' : 'FAILED';
+  const lines = [
+    `CLS Budget Gate: ${status} (${report.summary.passedChecks}/${report.summary.totalChecks} checks passed; maxCls <= ${report.thresholds.maxCls.toFixed(2)}%, minRating >= ${report.thresholds.minRating})`,
+    `Worst residual shift: ${report.summary.worstAdjustedShiftPercent.toFixed(2)}% | Worst audit rating: ${report.summary.worstRating}`,
+  ];
+  for (const check of report.checks) {
+    const label = check.fileName
+      ? `${check.fontFamily} [${check.fileName}]`
+      : `${check.fontFamily} [${String(check.fontWeight)} ${check.fontStyle}]`;
+    const tag = check.passed ? 'PASS' : 'FAIL';
+    lines.push(
+      `  [${tag}] ${label} -> ${check.fallback}: shift ${check.adjustedShiftPercent.toFixed(2)}%, size-adjust ${check.sizeAdjustPercent}, rating ${check.rating}`,
+    );
+    for (const violation of check.violations) {
+      lines.push(`         - ${violation.message}`);
+    }
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+/**
+ * Emits the CLS budget gate report to stderr and exits non-zero when failed.
+ * @param {ClsBudgetReport | undefined} budgetReport
+ * @param {boolean} jsonMode
+ */
+function enforceBudgetGate(budgetReport, jsonMode) {
+  if (!budgetReport) return;
+  if (!jsonMode) {
+    process.stderr.write(formatBudgetReportText(budgetReport));
+  } else if (!budgetReport.passed) {
+    process.stderr.write(
+      `CLS Budget Gate FAILED (${budgetReport.summary.failedChecks}/${budgetReport.summary.totalChecks} checks failed).\n`,
+    );
+  }
+  if (!budgetReport.passed) {
+    process.exit(1);
+  }
+}
+
+/**
+ * Parses a --max-cls numeric or percentage threshold string.
+ * @param {string} raw
+ * @returns {number}
+ */
+function parseMaxClsValue(raw) {
+  const trimmed = raw.trim().replace(/%$/, '');
+  if (!trimmed) {
+    fail(`Invalid --max-cls "${raw}". Expected a non-negative number (e.g. 2.5 or 2.5%).`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0) {
+    fail(`Invalid --max-cls "${raw}". Expected a non-negative number (e.g. 2.5 or 2.5%).`);
+  }
+  return value;
+}
 
 /**
  * Formats a 3-step install guide for terminal/Markdown output.
@@ -364,6 +439,28 @@ try {
   const publicBase =
     typeof values['public-base'] === 'string' ? values['public-base'] : '/fonts';
 
+  /** @type {number | undefined} */
+  const maxCls =
+    typeof values['max-cls'] === 'string' ? parseMaxClsValue(values['max-cls']) : undefined;
+
+  /** @type {FallbackAuditRating | undefined} */
+  let minRating;
+  if (typeof values['min-rating'] === 'string') {
+    if (
+      values['min-rating'] !== 'excellent' &&
+      values['min-rating'] !== 'good' &&
+      values['min-rating'] !== 'warn'
+    ) {
+      fail(
+        `Invalid --min-rating "${values['min-rating']}". Expected: ${AUDIT_RATINGS.join(', ')}.`,
+      );
+    }
+    minRating = values['min-rating'];
+  }
+
+  const budgetGateEnabled =
+    Boolean(values.check) || maxCls !== undefined || minRating !== undefined;
+
   if (isBatchMode) {
     /** @type {BatchFontEntry[]} */
     const entries = resolvedFiles.map((filePath) => {
@@ -403,12 +500,17 @@ try {
         ? generateShopifyLiquidSnippet(batchOutput, { includeComments })
         : undefined;
 
+    const budgetReport = budgetGateEnabled
+      ? evaluateClsBudget(batchOutput, { maxCls, minRating })
+      : undefined;
+
     const payload = values.json
       ? `${JSON.stringify(
           {
             ...batchOutput,
             ...(installGuide ? { install: installGuide } : {}),
             ...(shopifyLiquid ? { shopifyLiquid } : {}),
+            ...(budgetReport ? { budget: budgetReport } : {}),
           },
           null,
           2,
@@ -463,6 +565,8 @@ try {
     } else {
       process.stdout.write(payload);
     }
+
+    enforceBudgetGate(budgetReport, Boolean(values.json));
   } else {
     const resolvedPath = resolvedFiles[0];
     if (!resolvedPath) {
@@ -501,12 +605,17 @@ try {
         ? generateShopifyLiquidSnippet(output, { includeComments })
         : undefined;
 
+    const budgetReport = budgetGateEnabled
+      ? evaluateClsBudget(output, { maxCls, minRating })
+      : undefined;
+
     const payload = values.json
       ? `${JSON.stringify(
           {
             ...output,
             ...(installGuide ? { install: installGuide } : {}),
             ...(shopifyLiquid ? { shopifyLiquid } : {}),
+            ...(budgetReport ? { budget: budgetReport } : {}),
           },
           null,
           2,
@@ -585,6 +694,8 @@ try {
         );
       }
     }
+
+    enforceBudgetGate(budgetReport, Boolean(values.json));
   }
 } catch (err) {
   if (err instanceof TipoError) {

@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-31
+
+### Added
+- **CLI & Programmatic CLS Budget Gate (`evaluateClsBudget`, `assertClsBudget`, `--check`, `--max-cls`, `--min-rating`)**:
+  - Added `src/budget.ts` (strict TypeScript, zero Node.js built-ins, exported from `src/index.ts` and `dist/tipo.min.js`) exposing `evaluateClsBudget(input, options)`, `assertClsBudget(input, options)` (throws `TipoError('CLS_BUDGET_EXCEEDED')`), `AUDIT_RATINGS`, and `DEFAULT_CLS_BUDGET` (`maxCls: 2.5`, `minRating: 'good'`), along with typed `ClsBudgetOptions`, `ClsBudgetReport`, `ClsBudgetCheckEntry`, `ClsBudgetViolation`, `ClsBudgetThresholds`, and `ClsBudgetSummary`.
+  - Evaluates `ParsedFontMetrics`, `FallbackCalculationResult`, `GeneratedFallbackOutput`, and `GeneratedBatchFallbackOutput` across every OS fallback in a cascade and every font variant, checking `adjustedShiftPercent <= maxCls`, `audit.rating >= minRating`, and optional `maxSizeAdjustSpreadPercent`.
+  - Extended `bin/tipo.mjs` with `--check`, `--max-cls <percent>`, and `--min-rating <level>` (`excellent | good | warn`), emitting a detailed budget report to `stderr` (and `"budget"` in `--json` mode) with exit code `1` on budget failure.
+- **Reusable GitHub Actions Workflow & CI Guide (`examples/github-action-cls-budget.yml`, `guides/ci-cls-budget.md`)**:
+  - Added [`examples/github-action-cls-budget.yml`](./examples/github-action-cls-budget.yml) (`pull_request` / `push` + `workflow_call` reusable job) and [`guides/ci-cls-budget.md`](./guides/ci-cls-budget.md) documenting CLI gating, threshold reference, and programmatic CI assertions.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added

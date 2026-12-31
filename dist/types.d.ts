@@ -19,7 +19,7 @@ export type SingleFallbackInput = FallbackFontName | FallbackFontProfile | (stri
  * (e.g. `['SF Pro', 'Segoe UI', 'Arial']`).
  */
 export type FallbackInput = SingleFallbackInput | ReadonlyArray<SingleFallbackInput>;
-export type TipoErrorCode = 'EMPTY_INPUT' | 'UNSUPPORTED_FORMAT' | 'CORRUPT_HEADER' | 'CORRUPT_TABLE' | 'MISSING_TABLE' | 'DECOMPRESSION_FAILED' | 'UNKNOWN_FALLBACK' | 'INVALID_OPTION';
+export type TipoErrorCode = 'EMPTY_INPUT' | 'UNSUPPORTED_FORMAT' | 'CORRUPT_HEADER' | 'CORRUPT_TABLE' | 'MISSING_TABLE' | 'DECOMPRESSION_FAILED' | 'UNKNOWN_FALLBACK' | 'INVALID_OPTION' | 'CLS_BUDGET_EXCEEDED';
 export declare class TipoError extends Error {
     readonly code: TipoErrorCode;
     constructor(code: TipoErrorCode, message: string, options?: {
@@ -452,4 +452,67 @@ export interface GeneratedInstallGuide {
     fontFamilyStack: string;
     clsVerifySnippet: string;
     steps: [InstallGuideStep, InstallGuideStep, InstallGuideStep];
+}
+export interface ClsBudgetOptions {
+    /**
+     * Maximum allowed residual geometry shift percentage after Tipo overrides
+     * (`cls.adjustedShiftPercent`). Defaults to `2.5` (2.5%).
+     */
+    maxCls?: number;
+    /**
+     * Minimum required visual audit rating (`'excellent' | 'good' | 'warn'`).
+     * Ranking order: `'excellent' > 'good' > 'warn'`. Defaults to `'good'`.
+     */
+    minRating?: FallbackAuditRating;
+    /**
+     * Optional maximum allowed `|sizeAdjust - 1| * 100` spread in percent
+     * (e.g. `25` enforces `75% <= size-adjust <= 125%`).
+     */
+    maxSizeAdjustSpreadPercent?: number;
+    /**
+     * When evaluating a `GeneratedBatchFallbackOutput`, also evaluate every individual
+     * weight/italic variant against the family's primary fallback (default: `true`).
+     */
+    includeVariants?: boolean;
+}
+export type ClsBudgetViolationCode = 'MAX_CLS_EXCEEDED' | 'MIN_RATING_NOT_MET' | 'MAX_SIZE_ADJUST_SPREAD_EXCEEDED';
+export interface ClsBudgetViolation {
+    code: ClsBudgetViolationCode;
+    message: string;
+    actual: number | string;
+    limit: number | string;
+}
+export interface ClsBudgetCheckEntry {
+    fontFamily: string;
+    fileName?: string;
+    fontWeight: number | string;
+    fontStyle: FontStyle;
+    fallback: FallbackFontName;
+    adjustedShiftPercent: number;
+    unadjustedShiftPercent: number;
+    estimatedClsReductionPercent: number;
+    sizeAdjustPercent: string;
+    rating: FallbackAuditRating;
+    warnings: string[];
+    passed: boolean;
+    violations: ClsBudgetViolation[];
+}
+export interface ClsBudgetThresholds {
+    maxCls: number;
+    minRating: FallbackAuditRating;
+    maxSizeAdjustSpreadPercent?: number;
+}
+export interface ClsBudgetSummary {
+    totalChecks: number;
+    passedChecks: number;
+    failedChecks: number;
+    worstAdjustedShiftPercent: number;
+    worstRating: FallbackAuditRating;
+}
+export interface ClsBudgetReport {
+    passed: boolean;
+    thresholds: ClsBudgetThresholds;
+    summary: ClsBudgetSummary;
+    checks: ClsBudgetCheckEntry[];
+    failures: ClsBudgetCheckEntry[];
 }

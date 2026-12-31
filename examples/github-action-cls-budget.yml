@@ -1,0 +1,67 @@
+# Reusable & Standalone GitHub Actions Workflow: Tipo Font CLS Budget Gate
+#
+# Copy into your repository as `.github/workflows/font-cls-budget.yml` to fail PRs
+# when self-hosted font swaps exceed your CLS geometry budget or audit rating.
+#
+# Docs: https://lab.roier.systems/tipo
+# Engineering Story: https://blog.roier.systems/tipo-zero-cls-self-hosted-fonts
+
+name: Font CLS Budget Gate
+
+on:
+  pull_request:
+    paths:
+      - 'public/fonts/**'
+      - 'assets/**'
+      - 'styles/**'
+      - 'package.json'
+  push:
+    branches: [main]
+    paths:
+      - 'public/fonts/**'
+      - 'assets/**'
+  workflow_call:
+    inputs:
+      fonts-dir:
+        description: 'Directory containing .woff2/.woff/.ttf/.otf font binaries'
+        required: false
+        type: string
+        default: 'public/fonts'
+      fallback:
+        description: 'Comma-separated multi-OS fallback cascade'
+        required: false
+        type: string
+        default: 'SF Pro,Segoe UI,Arial'
+      max-cls:
+        description: 'Maximum allowed residual font-swap geometry shift (%)'
+        required: false
+        type: string
+        default: '2.5'
+      min-rating:
+        description: 'Minimum required visual audit rating (excellent | good | warn)'
+        required: false
+        type: string
+        default: 'good'
+
+jobs:
+  tipo-cls-budget:
+    name: Verify Zero-CLS Font Budget
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Enforce Tipo CLS Budget Gate
+        run: |
+          npx --yes github:roier/tipo \
+            --dir "${{ inputs.fonts-dir || 'public/fonts' }}" \
+            --fallback "${{ inputs.fallback || 'SF Pro,Segoe UI,Arial' }}" \
+            --check \
+            --max-cls "${{ inputs.max-cls || '2.5' }}" \
+            --min-rating "${{ inputs.min-rating || 'good' }}" \
+            --out /tmp/tipo-fonts.css

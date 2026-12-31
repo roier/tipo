@@ -134,7 +134,10 @@ npx github:roier/tipo ./path/to/Font.woff2 \
 | `--preload-out <file>` | | Write HTML `<link rel="preload" as="font" ...>` manifest to disk |
 | `--liquid-out <file>` | | Write ready-to-render Shopify Liquid snippet (`snippets/tipo-fonts.liquid`) using `asset_url` |
 | `--install <target>` | | Print copy-paste 3-step install snippets (`html`, `tailwind`, `vite`, `nextjs`, or `shopify`) |
-| `--json` | | Emit structured JSON with raw metrics, `fvar` axes, charset metadata, overrides, visual `audit` report, CLS estimate, CSS, and preload tag |
+| `--check` | | Fail with exit code `1` if any font exceeds the CLS budget gate |
+| `--max-cls <percent>` | | Max allowed residual shift `%` (`cls.adjustedShiftPercent`, default `2.5`; implies `--check`) |
+| `--min-rating <level>` | | Minimum required visual audit rating: `excellent`, `good` (default), or `warn` (implies `--check`) |
+| `--json` | | Emit structured JSON with raw metrics, `fvar` axes, charset metadata, overrides, visual `audit` report, CLS estimate, CSS, preload tag, and optional `budget` |
 | `--no-comments` | | Omit header metric comments from generated CSS |
 | `--help` | `-h` | Display CLI help |
 
@@ -159,9 +162,19 @@ npx github:roier/tipo --dir ./public/fonts \
 npx github:roier/tipo ./public/fonts/*.woff2 --out ./styles/fonts.css
 ```
 
-### Visual Audit Report (`--json`)
+### Visual Audit Report & CI CLS Budget Gate (`--json`, `--check`)
 
 Every `calculateFallbackMetrics()` result and `--json` payload includes an `audit` object reporting exact per-metric error margins (`xHeightRatio`, `capHeightRatio`, `ascentDeltaPercent`, `descentDeltaPercent`, `weightedAdvanceDeltaPercent`), a visual fidelity `rating` (`'excellent' | 'good' | 'warn'`), and actionable `warnings` when a chosen fallback deviates excessively (category mismatch, extreme `size-adjust`, or optical x-height/cap-height skew).
+
+Enforce font-swap geometry budgets in CI using `--check`, `--max-cls`, and `--min-rating` (exits `1` on breach) or `evaluateClsBudget()` / `assertClsBudget()` in TypeScript:
+
+```bash
+npx github:roier/tipo --dir ./public/fonts \
+  --fallback "SF Pro,Segoe UI,Arial" \
+  --check --max-cls 2.0 --min-rating good
+```
+
+See the full walkthrough and reusable GitHub Actions workflow in [`guides/ci-cls-budget.md`](./guides/ci-cls-budget.md) and [`examples/github-action-cls-budget.yml`](./examples/github-action-cls-budget.yml).
 
 ### Interactive CLS Swap Benchmark & Migration Guide
 
@@ -334,7 +347,7 @@ Or import directly from jsDelivr with zero build step:
 
 ```html
 <script type="module">
-  import { analyzeFontBuffer, generateFallbackCss, generateInstallSnippets, generateShopifyLiquidSnippet } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.6.0/dist/tipo.min.js';
+  import { analyzeFontBuffer, generateFallbackCss, generateInstallSnippets, generateShopifyLiquidSnippet, evaluateClsBudget } from 'https://cdn.jsdelivr.net/gh/roier/tipo@1.7.0/dist/tipo.min.js';
 </script>
 ```
 
